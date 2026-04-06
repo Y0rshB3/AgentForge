@@ -14,28 +14,49 @@ class GitOperations:
         self.workspace = Path(workspace_dir or settings.workspace_dir)
         self.workspace.mkdir(parents=True, exist_ok=True)
 
-    def clone(self, repo_url: str, branch: str, token: str) -> Path:
-        """Clona un repo con autenticación por token. Si ya existe, hace pull."""
+    def clone(self, repo_url: str, branch: str, token: str = "", ssh_key_path: str | None = None) -> Path:
+        """Clona un repo con HTTPS (token) o SSH (key). Si ya existe, hace pull."""
         repo_name = repo_url.rstrip("/").split("/")[-1].replace(".git", "")
         target = self.workspace / repo_name
 
+        env_extra = self._ssh_env(ssh_key_path) if ssh_key_path else None
+
         if target.exists():
             logger.info("Repo already cloned at %s, pulling latest", target)
-            self._run(["git", "fetch", "origin"], cwd=target)
-            self._run(["git", "checkout", branch], cwd=target)
-            self._run(["git", "pull", "origin", branch], cwd=target)
+            self._run(["git", "fetch", "origin"], cwd=target, env_extra=env_extra)
+            self._run(["git", "checkout", branch], cwd=target, env_extra=env_extra)
+            self._run(["git", "pull", "origin", branch], cwd=target, env_extra=env_extra)
             return target
 
-        authed_url = self._inject_token(repo_url, token)
-        self._run(["git", "clone", "--branch", branch, authed_url, str(target)])
+        if ssh_key_path:
+            # SSH clone: git clone git@github.com:owner/repo.git
+            self._run(["git", "clone", "--branch", branch, repo_url, str(target)], env_extra=env_extra)
+        else:
+            # HTTPS clone con token
+            authed_url = self._inject_token(repo_url, token)
+            self._run(["git", "clone", "--branch", branch, authed_url, str(target)])
+
         logger.info("Cloned %s to %s", repo_url, target)
         return target
+
+    def attach_local(self, local_path: str) -> Path:
+        """Registra un repo local existente sin clonar."""
+        path = Path(local_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Local path not found: {local_path}")
+        if not (path / ".git").exists():
+            raise ValueError(f"Not a git repository: {local_path}")
+        logger.info("Attached local repo at %s", path)
+        return path
 
     def checkout_new_branch(self, repo_path: Path, branch: str) -> None:
         self._run(["git", "checkout", "-b", branch], cwd=repo_path)
         logger.info("Created and checked out branch %s", branch)
 
-    def commit_and_push(self, repo_path: Path, message: str, branch: str, token: str, repo_url: str) -> None:
+    def commit_and_push(
+        self, repo_path: Path, message: str, branch: str,
+        token: str = "", repo_url: str = "", ssh_key_path: str | None = None,
+    ) -> None:
         self._run(["git", "add", "-A"], cwd=repo_path)
 
         # Verificar si hay cambios staged
@@ -59,10 +80,23 @@ class GitOperations:
             },
         )
 
-        authed_url = self._inject_token(repo_url, token)
-        self._run(["git", "remote", "set-url", "origin", authed_url], cwd=repo_path)
-        self._run(["git", "push", "-u", "origin", branch], cwd=repo_path)
+        ssh_env = self._ssh_env(ssh_key_path) if ssh_key_path else None
+
+        if ssh_key_path:
+            self._run(["git", "push", "-u", "origin", branch], cwd=repo_path, env_extra=ssh_env)
+        elif token and repo_url:
+            authed_url = self._inject_token(repo_url, token)
+            self._run(["git", "remote", "set-url", "origin", authed_url], cwd=repo_path)
+            self._run(["git", "push", "-u", "origin", branch], cwd=repo_path)
+        else:
+            # Push sin auth (local o ya configurado)
+            self._run(["git", "push", "-u", "origin", branch], cwd=repo_path)
+
         logger.info("Committed and pushed to %s", branch)
+
+    def _ssh_env(self, key_path: str) -> dict[str, str]:
+        """Genera env vars para usar una SSH key específica."""
+        return {"GIT_SSH_COMMAND": f"ssh -i {key_path} -o StrictHostKeyChecking=no"}
 
     def _inject_token(self, repo_url: str, token: str) -> str:
         if repo_url.startswith("https://"):

@@ -27,6 +27,10 @@ class LeaderState(TypedDict):
     rag_context: str
     project_structure: str
 
+    # Clarification
+    clarification_needed: bool
+    clarification_questions: list[str]
+
     # Plan
     subtasks: list[SubTask]
     branch_name: str

@@ -3,7 +3,10 @@ import logging
 import re
 
 from agentforge.agents.backend.agent import BackendAgent
+from agentforge.agents.base import BaseAgent
+from agentforge.agents.frontend.agent import FrontendAgent
 from agentforge.agents.leader.state import LeaderState
+from agentforge.agents.qa.agent import QAAgent
 from agentforge.llm.prompts.leader import LEADER_PLAN_PROMPT, LEADER_SYSTEM_PROMPT
 from agentforge.llm.router import llm_router
 from agentforge.rag.retriever import RetrievalEngine
@@ -52,6 +55,90 @@ async def load_context(state: LeaderState) -> dict:
         "rag_context": rag_context,
         "project_structure": project_structure,
     }
+
+
+CLARIFY_PROMPT = """Analiza la siguiente tarea y determina si necesita aclaración.
+
+Tarea: {task_title}
+Descripción: {task_description}
+
+Contexto del proyecto:
+{rag_context}
+
+Si la tarea es clara y específica, responde: {{"needs_clarification": false}}
+Si es ambigua o es una épica que necesita más detalle, responde:
+{{
+    "needs_clarification": true,
+    "questions": ["pregunta 1", "pregunta 2"]
+}}"""
+
+
+async def clarify(state: LeaderState) -> dict:
+    """Evalúa si la tarea necesita aclaración. Si es ambigua, genera preguntas."""
+    prompt = CLARIFY_PROMPT.format(
+        task_title=state["task_title"],
+        task_description=state["task_description"],
+        rag_context=state.get("rag_context", "")[:2000],
+    )
+
+    messages = [{"role": "user", "content": prompt}]
+
+    try:
+        response = await llm_router.completion(messages)
+        content = response.choices[0].message.content or ""
+        tokens = response.usage.total_tokens if response.usage else 0
+        result = _extract_json(content)
+
+        if result.get("needs_clarification"):
+            questions = result.get("questions", [])
+            logger.info("Task needs clarification: %d questions", len(questions))
+            return {
+                "clarification_needed": True,
+                "clarification_questions": questions,
+                "tokens_used": state.get("tokens_used", 0) + tokens,
+            }
+    except Exception as e:
+        logger.warning("Clarification check failed, proceeding: %s", e)
+
+    return {
+        "clarification_needed": False,
+        "clarification_questions": [],
+        "tokens_used": state.get("tokens_used", 0),
+    }
+
+
+def should_clarify(state: LeaderState) -> str:
+    """Routing: si necesita clarificación -> wait_clarification, sino -> plan."""
+    if state.get("clarification_needed"):
+        return "wait_clarification"
+    return "plan"
+
+
+async def wait_clarification(state: LeaderState) -> dict:
+    """Pausa la ejecución esperando respuesta del usuario via Telegram/API."""
+    questions = state.get("clarification_questions", [])
+    chat_id = state.get("source_chat_id", "")
+
+    if chat_id:
+        try:
+            from agentforge.config import settings
+            from agentforge.telegram.notifications import _get_bot
+
+            if settings.telegram_bot_token:
+                bot = _get_bot()
+                text = (
+                    "❓ *Necesito aclaración sobre la tarea:*\n\n"
+                    + "\n".join(f"• {q}" for q in questions)
+                    + "\n\nResponde a estas preguntas para continuar."
+                )
+                await bot.send_message(chat_id=int(chat_id), text=text, parse_mode="Markdown")
+        except Exception as e:
+            logger.warning("Failed to send clarification request: %s", e)
+
+    logger.info("Waiting for clarification on task %s", state["task_id"])
+    # En producción, aquí se pausaría el grafo y se reanudaría con la respuesta
+    # Por ahora, procedemos sin aclaración
+    return {"clarification_needed": False}
 
 
 def _extract_json(text: str) -> dict:
@@ -165,10 +252,19 @@ async def dispatch(state: LeaderState) -> dict:
     }
 
 
-def _get_agent(agent_type: str):
-    if agent_type == "backend":
-        return BackendAgent()
-    raise ValueError(f"Unknown agent type: {agent_type}")
+def _get_agent(agent_type: str) -> BaseAgent:
+    from agentforge.agents.auditor.agent import AuditorAgent
+
+    agents = {
+        "backend": BackendAgent,
+        "frontend": FrontendAgent,
+        "qa": QAAgent,
+        "auditor": AuditorAgent,
+    }
+    agent_cls = agents.get(agent_type)
+    if not agent_cls:
+        raise ValueError(f"Unknown agent type: {agent_type}. Available: {list(agents.keys())}")
+    return agent_cls()
 
 
 async def monitor(state: LeaderState) -> dict:

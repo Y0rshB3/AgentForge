@@ -120,6 +120,8 @@ class TaskWorker:
             "project_branch": project.default_branch,
             "rag_context": "",
             "project_structure": "",
+            "clarification_needed": False,
+            "clarification_questions": [],
             "subtasks": [],
             "branch_name": "",
             "current_subtask_index": 0,

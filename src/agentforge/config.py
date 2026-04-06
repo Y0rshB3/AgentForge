@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     embedding_provider: str = "local"
     embedding_model: str = "all-MiniLM-L6-v2"
 
+    # OAuth
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
     # Cifrado
     encryption_key: str = ""
 

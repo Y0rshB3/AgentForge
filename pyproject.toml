@@ -48,6 +48,9 @@ dev = [
     "aiosqlite>=0.20.0",
 ]
 
+[project.scripts]
+agentforge = "cli.agentforge_cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

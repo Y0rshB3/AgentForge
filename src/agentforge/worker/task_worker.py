@@ -149,9 +149,24 @@ class TaskWorker:
             db.add(execution)
             await db.commit()
 
-        # Preparar workspace
+        # Preparar workspace: clonar repo si no existe
         repo_name = project.repo_url.rstrip("/").split("/")[-1].replace(".git", "")
         workspace_path = f"{settings.workspace_dir}/{repo_name}"
+
+        github_token = await self._get_project_token(str(project.id))
+        if github_token:
+            try:
+                from agentforge.git.operations import GitOperations
+
+                git_ops = GitOperations(settings.workspace_dir)
+                workspace_path = str(git_ops.clone(
+                    project.repo_url, project.default_branch, github_token,
+                ))
+                logger.info("Repo cloned/updated at %s", workspace_path)
+            except Exception as e:
+                logger.warning("Git clone failed, using existing workspace: %s", e)
+        else:
+            logger.info("No git token for project, assuming repo pre-cloned at %s", workspace_path)
 
         # Ejecutar el grafo del Leader
         from agentforge.agents.leader.graph import leader_graph
@@ -230,6 +245,26 @@ class TaskWorker:
                     task.status = TaskStatus.FAILED
                     task.error_message = str(e)
                     await db.commit()
+
+    async def _get_project_token(self, project_id: str) -> str:
+        """Obtiene el token de Git del proyecto (descifrado)."""
+        try:
+            from agentforge.db.models.credential import Credential
+            from agentforge.utils.crypto import decrypt_value
+
+            async with async_session() as db:
+                result = await db.execute(
+                    select(Credential).where(
+                        Credential.project_id == project_id,
+                        Credential.name == "github_token",
+                    )
+                )
+                cred = result.scalar_one_or_none()
+                if cred:
+                    return decrypt_value(cred.encrypted_value)
+        except Exception:
+            logger.debug("No git token found for project %s", project_id)
+        return ""
 
     async def _notify_telegram(self, chat_id: str, task_id: str, state: dict):
         try:

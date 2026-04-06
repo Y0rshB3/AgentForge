@@ -407,12 +407,6 @@ async def audit(state: LeaderState) -> dict:
     }
 
 
-def should_consolidate(state: LeaderState) -> str:
-    """Routing post-audit: si pasó -> consolidate con PR, sino -> consolidate sin PR."""
-    if state.get("audit_passed", False):
-        return "consolidate_with_pr"
-    return "consolidate_blocked"
-
 
 async def consolidate(state: LeaderState) -> dict:
     """Agrega outputs, ejecuta git operations (commit, push, PR) y prepara resumen."""

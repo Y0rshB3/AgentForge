@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import Editor from '@monaco-editor/react'
 import { api } from '../lib/api'
 import { useApi } from '../hooks/useApi'
 
@@ -92,7 +93,7 @@ export default function FileBrowser() {
             ))}
           </div>
 
-          {/* Editor area */}
+          {/* Monaco Editor */}
           <div className="flex-1 card overflow-hidden flex flex-col">
             {fileContent ? (
               <>
@@ -102,17 +103,48 @@ export default function FileBrowser() {
                     <span className="badge badge-info text-[10px]">{fileContent.language}</span>
                     {modified && <span className="badge badge-warning text-[10px]">Modified</span>}
                   </div>
+                  <div className="flex items-center gap-2">
+                    {modified && (
+                      <button onClick={saveFile} className="px-3 py-1 text-xs font-medium text-violet-400 bg-violet-500/10 border border-violet-500/15 rounded-lg hover:bg-violet-500/20 transition-colors">
+                        ⌘S Save
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <textarea
+                <Editor
+                  height="100%"
+                  language={fileContent.language}
                   value={fileContent.content}
-                  onChange={e => { setFileContent({...fileContent, content: e.target.value}); setModified(true) }}
-                  className="flex-1 w-full p-4 bg-transparent text-sm text-gray-300 font-mono resize-none focus:outline-none leading-relaxed"
-                  spellCheck={false}
+                  theme="vs-dark"
+                  onChange={(value) => { setFileContent({...fileContent, content: value || ''}); setModified(true) }}
+                  options={{
+                    fontSize: 13,
+                    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+                    minimap: { enabled: true, scale: 1 },
+                    scrollBeyondLastLine: false,
+                    padding: { top: 16 },
+                    smoothScrolling: true,
+                    cursorBlinking: 'smooth',
+                    cursorSmoothCaretAnimation: 'on',
+                    renderLineHighlight: 'all',
+                    bracketPairColorization: { enabled: true },
+                    wordWrap: 'on',
+                    tabSize: 2,
+                    automaticLayout: true,
+                  }}
+                  onMount={(editor) => {
+                    // Ctrl+S / Cmd+S para guardar
+                    editor.addCommand(2048 | 49 /* KeyMod.CtrlCmd | KeyCode.KeyS */, () => {
+                      saveFile()
+                    })
+                  }}
                 />
               </>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-gray-600">
-                <p>Select a file to view/edit</p>
+              <div className="flex-1 flex items-center justify-center text-gray-600 flex-col gap-3">
+                <div className="text-5xl opacity-20">📄</div>
+                <p className="text-sm">Select a file to view/edit</p>
+                <p className="text-xs text-gray-700">Full VS Code-like editor with syntax highlighting</p>
               </div>
             )}
           </div>

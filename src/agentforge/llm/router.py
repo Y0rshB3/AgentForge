@@ -66,31 +66,69 @@ class LLMRouter:
         self,
         messages: list[dict],
         model_config: ModelConfig | None = None,
+        user_id: str | None = None,
         **kwargs,
     ) -> litellm.ModelResponse:
+        """Llamada al LLM con soporte de user API keys.
+
+        Prioridad: user_id key → global key → fallback model.
+        Si el usuario tiene su propia API key para el provider, se usa esa.
+        """
         config = model_config or self._default_config
+
+        # Resolver API key: user key tiene prioridad sobre global
+        api_key = kwargs.pop("api_key", None)
+        if not api_key and user_id:
+            api_key = await self._get_user_key(user_id, config.model_id)
+
+        call_kwargs = {
+            "model": config.model_id,
+            "messages": messages,
+            "temperature": config.temperature,
+            "max_tokens": config.max_tokens,
+            "timeout": config.timeout,
+            **kwargs,
+        }
+        if api_key:
+            call_kwargs["api_key"] = api_key
+
         try:
-            response = await litellm.acompletion(
-                model=config.model_id,
-                messages=messages,
-                temperature=config.temperature,
-                max_tokens=config.max_tokens,
-                timeout=config.timeout,
-                **kwargs,
-            )
-            return response
+            return await litellm.acompletion(**call_kwargs)
         except Exception:
             if config.fallback_model:
                 logger.warning("Primary model %s failed, using fallback %s", config.model_id, config.fallback_model)
-                response = await litellm.acompletion(
-                    model=config.fallback_model,
-                    messages=messages,
-                    temperature=config.temperature,
-                    max_tokens=config.max_tokens,
-                    **kwargs,
-                )
-                return response
+                call_kwargs["model"] = config.fallback_model
+                return await litellm.acompletion(**call_kwargs)
             raise
+
+    async def _get_user_key(self, user_id: str, model_id: str) -> str | None:
+        """Busca API key del usuario para el provider del modelo."""
+        try:
+            from sqlalchemy import select
+
+            from agentforge.db.engine import async_session
+            from agentforge.db.models.user_api_key import UserApiKey
+            from agentforge.utils.crypto import decrypt_value
+
+            provider = model_id.split("/")[0] if "/" in model_id else ""
+            if not provider:
+                return None
+
+            async with async_session() as db:
+                result = await db.execute(
+                    select(UserApiKey).where(
+                        UserApiKey.user_id == user_id,
+                        UserApiKey.provider == provider,
+                        UserApiKey.is_active == True,  # noqa: E712
+                    ).limit(1)
+                )
+                key = result.scalar_one_or_none()
+                if key:
+                    logger.debug("Using user API key for %s (provider: %s)", user_id[:8], provider)
+                    return decrypt_value(key.encrypted_key)
+        except Exception:
+            logger.debug("Could not resolve user API key, using global")
+        return None
 
     async def completion_text(
         self,

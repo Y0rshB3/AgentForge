@@ -1,3 +1,41 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+@layer base {
+  body {
+    @apply bg-[#0a0a0f] text-gray-200 antialiased;
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+  ::selection { @apply bg-violet-500/30 text-white; }
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { @apply bg-white/10 rounded-full; }
+}
+
+@layer components {
+  .card {
+    @apply bg-white/[0.03] backdrop-blur-sm rounded-2xl border border-white/[0.06];
+  }
+  .card-glow {
+    @apply card hover:border-violet-500/20 hover:shadow-[0_0_40px_-10px_rgba(139,92,246,0.12)] transition-all duration-300;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium;
+  }
+  .badge-success { @apply bg-emerald-500/10 text-emerald-400 border border-emerald-500/15; }
+  .badge-warning { @apply bg-amber-500/10 text-amber-400 border border-amber-500/15; }
+  .badge-error   { @apply bg-red-500/10 text-red-400 border border-red-500/15; }
+  .badge-info    { @apply bg-violet-500/10 text-violet-400 border border-violet-500/15; }
+  .badge-neutral { @apply bg-white/5 text-gray-500 border border-white/5; }
+  .input-dark {
+    @apply w-full px-4 py-3 bg-white/[0.03] border border-white/[0.08] rounded-xl text-sm text-gray-200
+           placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-violet-500/25 focus:border-violet-500/30 transition-all;
+  }
+  .btn-glow {
+    @apply px-5 py-3 bg-gradient-to-r from-violet-600 to-violet-500 text-white rounded-xl font-medium text-sm
+           shadow-lg shadow-violet-500/20 hover:shadow-violet-500/30 hover:from-violet-500 hover:to-violet-400 transition-all duration-200;
+  }
+}

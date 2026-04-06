@@ -1,49 +1,45 @@
-import { Routes, Route, NavLink } from 'react-router-dom'
+import { useState } from 'react'
+import { Routes, Route } from 'react-router-dom'
+import Sidebar from './components/Sidebar'
+import Header from './components/Header'
+import Login from './pages/Login'
+import Dashboard from './pages/Dashboard'
 import Projects from './pages/Projects'
 import Tasks from './pages/Tasks'
 import Agents from './pages/Agents'
-import Metrics from './pages/Metrics'
-
-const navItems = [
-  { to: '/', label: 'Proyectos' },
-  { to: '/tasks', label: 'Tareas' },
-  { to: '/agents', label: 'Agentes' },
-  { to: '/metrics', label: 'Métricas' },
-]
+import Analytics from './pages/Analytics'
 
 export default function App() {
-  return (
-    <div className="min-h-screen flex">
-      {/* Sidebar */}
-      <nav className="w-56 bg-gray-900 border-r border-gray-800 p-4 flex flex-col gap-1">
-        <h1 className="text-xl font-bold text-brand-500 mb-6">AgentForge</h1>
-        {navItems.map(({ to, label }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === '/'}
-            className={({ isActive }) =>
-              `px-3 py-2 rounded-lg text-sm transition-colors ${
-                isActive
-                  ? 'bg-brand-600/20 text-brand-500 font-medium'
-                  : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800'
-              }`
-            }
-          >
-            {label}
-          </NavLink>
-        ))}
-      </nav>
+  const [user, setUser] = useState(() => {
+    const stored = localStorage.getItem('user')
+    return stored ? JSON.parse(stored) : null
+  })
 
-      {/* Content */}
-      <main className="flex-1 p-6 overflow-auto">
-        <Routes>
-          <Route path="/" element={<Projects />} />
-          <Route path="/tasks" element={<Tasks />} />
-          <Route path="/agents" element={<Agents />} />
-          <Route path="/metrics" element={<Metrics />} />
-        </Routes>
-      </main>
+  const handleLogin = (data) => setUser({ id: data.user_id, role: data.role })
+
+  const handleLogout = () => {
+    localStorage.removeItem('token')
+    localStorage.removeItem('user')
+    setUser(null)
+  }
+
+  if (!user) return <Login onLogin={handleLogin} />
+
+  return (
+    <div className="flex min-h-screen bg-[#0a0a0f]">
+      <Sidebar onLogout={handleLogout} />
+      <div className="flex-1 flex flex-col min-w-0">
+        <Header user={user} />
+        <main className="flex-1 p-6 overflow-auto">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/projects" element={<Projects />} />
+            <Route path="/tasks" element={<Tasks />} />
+            <Route path="/agents" element={<Agents />} />
+            <Route path="/analytics" element={<Analytics />} />
+          </Routes>
+        </main>
+      </div>
     </div>
   )
 }

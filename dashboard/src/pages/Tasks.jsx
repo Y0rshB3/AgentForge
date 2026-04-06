@@ -1,66 +1,42 @@
 import { api } from '../lib/api'
 import { useApi } from '../hooks/useApi'
 
-const STATUS_COLORS = {
-  pending: 'bg-gray-700 text-gray-300',
-  planning: 'bg-blue-900 text-blue-300',
-  in_progress: 'bg-yellow-900 text-yellow-300',
-  review: 'bg-purple-900 text-purple-300',
-  completed: 'bg-green-900 text-green-300',
-  failed: 'bg-red-900 text-red-300',
-  cancelled: 'bg-gray-800 text-gray-500',
-}
-
-const COLUMNS = ['pending', 'in_progress', 'review', 'completed']
-const COLUMN_LABELS = {
-  pending: 'Pendiente',
-  in_progress: 'En progreso',
-  review: 'En revisión',
-  completed: 'Completada',
-}
+const COLS = [
+  { key: 'pending', label: 'Pending', dot: 'bg-gray-500' },
+  { key: 'in_progress', label: 'In Progress', dot: 'bg-amber-400' },
+  { key: 'review', label: 'Review', dot: 'bg-violet-400' },
+  { key: 'completed', label: 'Completed', dot: 'bg-emerald-400' },
+]
 
 export default function Tasks() {
-  const { data: tasks, loading, error } = useApi(api.getTasks)
+  const { data: tasks, loading } = useApi(api.getTasks)
 
-  if (loading) return <p className="text-gray-400">Cargando tareas...</p>
-  if (error) return <p className="text-red-400">Error: {error}</p>
+  if (loading) return <div className="flex items-center justify-center h-64"><div className="w-6 h-6 border-2 border-violet-500/30 border-t-violet-500 rounded-full animate-spin"></div></div>
 
   const grouped = {}
-  COLUMNS.forEach((col) => (grouped[col] = []))
-  tasks?.forEach((t) => {
-    const col = COLUMNS.includes(t.status) ? t.status : 'pending'
-    grouped[col].push(t)
-  })
+  COLS.forEach(c => (grouped[c.key] = []))
+  tasks?.forEach(t => { const k = grouped[t.status] ? t.status : 'pending'; grouped[k].push(t) })
 
   return (
-    <div>
-      <h2 className="text-2xl font-bold mb-6">Tareas (Kanban)</h2>
+    <div className="space-y-6">
+      <h2 className="text-xl font-bold text-white">Tasks</h2>
       <div className="grid grid-cols-4 gap-4">
-        {COLUMNS.map((col) => (
-          <div key={col} className="bg-gray-900 rounded-lg p-3 min-h-[200px]">
-            <h3 className="text-sm font-medium text-gray-400 mb-3 uppercase tracking-wider">
-              {COLUMN_LABELS[col]} ({grouped[col].length})
-            </h3>
-            <div className="flex flex-col gap-2">
-              {grouped[col].map((task) => (
-                <div key={task.id} className="p-3 bg-gray-800 rounded-lg border border-gray-700">
-                  <p className="text-sm font-medium mb-1">{task.title}</p>
-                  <div className="flex gap-1 flex-wrap">
-                    <span className={`text-xs px-1.5 py-0.5 rounded ${STATUS_COLORS[task.status]}`}>
-                      {task.status}
-                    </span>
-                    {task.total_tokens > 0 && (
-                      <span className="text-xs px-1.5 py-0.5 rounded bg-gray-700 text-gray-400">
-                        {task.total_tokens.toLocaleString()} tokens
-                      </span>
-                    )}
+        {COLS.map(col => (
+          <div key={col.key}>
+            <div className="flex items-center gap-2 mb-3">
+              <div className={`w-2 h-2 rounded-full ${col.dot}`}></div>
+              <span className="text-sm font-semibold text-gray-400">{col.label}</span>
+              <span className="text-xs text-gray-700 bg-white/5 rounded-full px-2 py-0.5">{grouped[col.key].length}</span>
+            </div>
+            <div className="space-y-2 min-h-[200px]">
+              {grouped[col.key].map(t => (
+                <div key={t.id} className="card-glow p-4">
+                  <p className="text-sm font-medium text-gray-300 leading-snug">{t.title}</p>
+                  <div className="flex items-center gap-2 mt-3">
+                    <span className="badge badge-neutral">{t.priority}</span>
+                    {t.total_tokens > 0 && <span className="text-[11px] text-gray-600">{t.total_tokens.toLocaleString()} tok</span>}
                   </div>
-                  {task.pr_url && (
-                    <a href={task.pr_url} target="_blank" rel="noopener noreferrer"
-                       className="text-xs text-brand-500 hover:underline mt-1 block">
-                      Ver PR
-                    </a>
-                  )}
+                  {t.pr_url && <a href={t.pr_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-400 hover:text-violet-300 mt-2 block font-medium">View PR →</a>}
                 </div>
               ))}
             </div>

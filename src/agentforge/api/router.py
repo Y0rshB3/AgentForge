@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from agentforge.api.v1 import (
     admin,
     agents,
+    ai_assist,
     auth,
     executions,
     file_browser,
@@ -44,3 +45,4 @@ api_router.include_router(plugins.router)
 api_router.include_router(terminal.router)
 api_router.include_router(ws.router)
 api_router.include_router(worker_ws.router)
+api_router.include_router(ai_assist.router)

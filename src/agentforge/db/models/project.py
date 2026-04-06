@@ -2,7 +2,7 @@ import datetime
 import enum
 import uuid
 
-from sqlalchemy import DateTime, String, Text
+from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -27,6 +27,7 @@ class Project(TimestampMixin, Base):
     rag_indexed: Mapped[bool] = mapped_column(default=False)
     rag_collection_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_scan_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
 
     tasks: Mapped[list["Task"]] = relationship(back_populates="project", lazy="selectin")
     credentials: Mapped[list["Credential"]] = relationship(back_populates="project", lazy="selectin")

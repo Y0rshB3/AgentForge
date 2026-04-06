@@ -28,7 +28,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         async with httpx.AsyncClient(base_url=settings.api_base_url, timeout=30) as client:
             # Buscar proyecto por nombre
-            resp = await client.get(f"/api/v1/projects/", params={"name": project_name})
+            resp = await client.get("/api/v1/projects/", params={"name": project_name})
             if resp.status_code != 200:
                 await update.message.reply_text(f"❌ Error buscando proyecto: {resp.status_code}")
                 return

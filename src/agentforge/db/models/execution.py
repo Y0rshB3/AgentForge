@@ -1,9 +1,8 @@
 import enum
 import uuid
 
-from sqlalchemy import ForeignKey, Integer, Text
+from sqlalchemy import JSON, ForeignKey, Integer, Text
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy import JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from agentforge.db.base import Base, TimestampMixin

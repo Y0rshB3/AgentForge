@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import signal
-import sys
 
 import redis.asyncio as aioredis
 from sqlalchemy import select
@@ -52,7 +51,7 @@ class TaskWorker:
                 if not messages:
                     continue
 
-                for stream, entries in messages:
+                for _stream, entries in messages:
                     for msg_id, data in entries:
                         task_id = data.get("task_id", "")
                         if task_id:

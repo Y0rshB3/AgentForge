@@ -3,7 +3,6 @@ import logging
 import re
 
 from agentforge.agents.backend.agent import BackendAgent
-from agentforge.config import settings
 from agentforge.agents.leader.state import LeaderState
 from agentforge.llm.prompts.leader import LEADER_PLAN_PROMPT, LEADER_SYSTEM_PROMPT
 from agentforge.llm.router import llm_router
@@ -174,9 +173,6 @@ def _get_agent(agent_type: str):
 
 async def monitor(state: LeaderState) -> dict:
     """Verifica si hay más subtareas pendientes o si todas completaron."""
-    index = state.get("current_subtask_index", 0)
-    subtasks = state.get("subtasks", [])
-
     failed = [r for r in state.get("results", []) if not r.get("success")]
     if failed:
         logger.warning("Failed subtasks: %s", [f["subtask_id"] for f in failed])
@@ -220,12 +216,14 @@ async def consolidate(state: LeaderState) -> dict:
 
 async def _git_consolidate(state: LeaderState, successful_results: list[dict]) -> str:
     """Ejecuta las operaciones Git: branch, commit, push, create PR."""
+    from pathlib import Path
+
+    from sqlalchemy import select
+
     from agentforge.db.engine import async_session
     from agentforge.db.models.credential import Credential
     from agentforge.git.github import GitHubAdapter
     from agentforge.git.operations import GitOperations
-    from pathlib import Path
-    from sqlalchemy import select
 
     workspace_path = state.get("workspace_path", "")
     branch_name = state.get("branch_name", f"feature/{state['task_id'][:8]}")

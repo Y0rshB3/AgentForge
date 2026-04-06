@@ -22,7 +22,10 @@ class Project(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(255), unique=True)
     repo_url: Mapped[str] = mapped_column(String(512))
     default_branch: Mapped[str] = mapped_column(String(100), default="main")
-    git_platform: Mapped[GitPlatform] = mapped_column(SAEnum(GitPlatform), default=GitPlatform.GITHUB)
+    git_platform: Mapped[GitPlatform] = mapped_column(
+        SAEnum(GitPlatform, values_callable=lambda e: [x.value for x in e]),
+        default=GitPlatform.GITHUB,
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     rag_indexed: Mapped[bool] = mapped_column(default=False)
     rag_collection_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -27,8 +27,12 @@ class Execution(TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tasks.id"))
-    agent_type: Mapped[AgentType] = mapped_column(SAEnum(AgentType))
-    status: Mapped[ExecutionStatus] = mapped_column(SAEnum(ExecutionStatus), default=ExecutionStatus.RUNNING)
+    agent_type: Mapped[AgentType] = mapped_column(
+        SAEnum(AgentType, values_callable=lambda e: [x.value for x in e]),
+    )
+    status: Mapped[ExecutionStatus] = mapped_column(
+        SAEnum(ExecutionStatus, values_callable=lambda e: [x.value for x in e]), default=ExecutionStatus.RUNNING,
+    )
     input_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     output_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     tokens_used: Mapped[int] = mapped_column(Integer, default=0)

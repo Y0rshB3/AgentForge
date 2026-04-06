@@ -38,9 +38,15 @@ class Task(TimestampMixin, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"))
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[str] = mapped_column(Text)
-    status: Mapped[TaskStatus] = mapped_column(SAEnum(TaskStatus), default=TaskStatus.PENDING)
-    priority: Mapped[TaskPriority] = mapped_column(SAEnum(TaskPriority), default=TaskPriority.MEDIUM)
-    source: Mapped[TaskSource] = mapped_column(SAEnum(TaskSource), default=TaskSource.API)
+    status: Mapped[TaskStatus] = mapped_column(
+        SAEnum(TaskStatus, values_callable=lambda e: [x.value for x in e]), default=TaskStatus.PENDING,
+    )
+    priority: Mapped[TaskPriority] = mapped_column(
+        SAEnum(TaskPriority, values_callable=lambda e: [x.value for x in e]), default=TaskPriority.MEDIUM,
+    )
+    source: Mapped[TaskSource] = mapped_column(
+        SAEnum(TaskSource, values_callable=lambda e: [x.value for x in e]), default=TaskSource.API,
+    )
     source_chat_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     branch_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     pr_url: Mapped[str | None] = mapped_column(String(512), nullable=True)

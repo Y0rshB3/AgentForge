@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import re
@@ -221,6 +222,7 @@ async def dispatch(state: LeaderState) -> dict:
     logger.info("Dispatching subtask %s: %s (agent=%s)", subtask["id"], subtask["title"], subtask["agent"])
 
     subtask["status"] = "in_progress"
+    subtask["project_id"] = state.get("project_id", "")
 
     agent = _get_agent(subtask["agent"])
     result = await agent.execute(
@@ -277,7 +279,7 @@ async def monitor(state: LeaderState) -> dict:
 
 
 def should_continue(state: LeaderState) -> str:
-    """Routing: si hay subtasks pendientes -> dispatch, sino -> consolidate."""
+    """Routing: si hay subtasks pendientes -> dispatch, sino -> audit."""
     index = state.get("current_subtask_index", 0)
     subtasks = state.get("subtasks", [])
     error = state.get("error")
@@ -286,7 +288,93 @@ def should_continue(state: LeaderState) -> str:
         return "consolidate"
     if index < len(subtasks):
         return "dispatch"
-    return "consolidate"
+    return "audit"
+
+
+async def audit(state: LeaderState) -> dict:
+    """Ejecuta el AuditorAgent como gate pre-PR.
+
+    Revisa todo el código generado por los demás agentes.
+    Si el auditor bloquea, se marca error y no se crea PR.
+    """
+    from agentforge.agents.auditor.agent import AuditorAgent
+
+    results = state.get("results", [])
+    successful = [r for r in results if r.get("success")]
+
+    if not successful:
+        logger.info("No successful subtasks to audit, skipping")
+        return {"audit_passed": False, "audit_summary": "No code to audit"}
+
+    # Recolectar todos los archivos generados/modificados
+    all_files = []
+    for r in successful:
+        subtask_id = r.get("subtask_id", "")
+        for st in state.get("subtasks", []):
+            if st.get("id") == subtask_id and st.get("output"):
+                all_files.extend(st["output"].get("files_created", []))
+                all_files.extend(st["output"].get("files_modified", []))
+
+    if not all_files:
+        return {"audit_passed": True, "audit_summary": "No files to audit"}
+
+    # Ejecutar auditor
+    auditor = AuditorAgent()
+    audit_subtask = {
+        "title": "Pre-PR code audit",
+        "description": "Review all generated code before creating PR",
+        "files": all_files,
+        "project_id": state.get("project_id", ""),
+    }
+
+    # Recuperar decisiones previas de la memoria del auditor para comparar
+    memory_context = ""
+    memory = auditor.get_memory(state.get("project_id", ""))
+    with contextlib.suppress(Exception):
+        memory_context = await memory.recall_as_context(
+            f"audit decisions for {state.get('task_title', '')}", n_results=5
+        )
+
+    full_context = state.get("rag_context", "")
+    if memory_context:
+        full_context = f"{memory_context}\n\n{full_context[:2000]}"
+
+    audit_result = await auditor.execute(
+        subtask=audit_subtask,
+        context=full_context,
+        workspace_path=state.get("workspace_path", ""),
+    )
+
+    # Almacenar resultado de auditoría en memoria del auditor
+    try:
+        if audit_result.success:
+            await memory.store_decision(
+                decision=f"Approved: {audit_result.summary}",
+                context=state.get("task_title", ""),
+                files=all_files,
+            )
+        else:
+            await memory.store_error(
+                error=f"Blocked: {audit_result.summary}",
+                resolution="Code needs revision before PR",
+            )
+    except Exception:
+        pass
+
+    logger.info("Audit result: passed=%s summary=%s", audit_result.success, audit_result.summary[:100])
+
+    return {
+        "audit_passed": audit_result.success,
+        "audit_summary": audit_result.summary,
+        "tokens_used": state.get("tokens_used", 0) + audit_result.tokens_used,
+    }
+
+
+def should_consolidate(state: LeaderState) -> str:
+    """Routing post-audit: si pasó -> consolidate con PR, sino -> consolidate sin PR."""
+    if state.get("audit_passed", False):
+        return "consolidate_with_pr"
+    return "consolidate_blocked"
 
 
 async def consolidate(state: LeaderState) -> dict:
@@ -298,9 +386,12 @@ async def consolidate(state: LeaderState) -> dict:
     error = state.get("error")
     pr_url = ""
 
-    # Si hay subtareas exitosas, intentar crear rama, commit, push y PR
-    if successful and not error:
+    # Solo crear PR si el audit pasó
+    audit_passed = state.get("audit_passed", True)
+    if successful and not error and audit_passed:
         pr_url = await _git_consolidate(state, successful)
+    elif not audit_passed:
+        error = f"Audit blocked: {state.get('audit_summary', 'Code review failed')}"
 
     logger.info("Consolidation: %d successful, %d failed, pr=%s", len(successful), len(failed), pr_url)
 

@@ -39,6 +39,10 @@ class LeaderState(TypedDict):
     current_subtask_index: int
     results: list[dict]
 
+    # Audit
+    audit_passed: bool
+    audit_summary: str
+
     # Git
     workspace_path: str
     pr_url: str

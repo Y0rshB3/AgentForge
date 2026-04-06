@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import signal
 
@@ -18,11 +19,18 @@ CONSUMER_NAME = "worker-1"
 
 
 class TaskWorker:
-    """Consume tareas de Redis Streams y ejecuta el grafo del Agente Líder."""
+    """Consume tareas de Redis Streams y ejecuta el grafo del Agente Líder.
+
+    Soporta graceful shutdown: al recibir SIGTERM/SIGINT, espera a que la
+    tarea actual termine, marca tareas pendientes como failed, y cierra
+    conexiones limpiamente.
+    """
 
     def __init__(self):
         self._redis: aioredis.Redis | None = None
         self._running = True
+        self._current_task_id: str | None = None
+        self._shutdown_event = asyncio.Event()
 
     async def start(self):
         self._redis = aioredis.from_url(settings.redis_url, decode_responses=True)
@@ -55,7 +63,9 @@ class TaskWorker:
                     for msg_id, data in entries:
                         task_id = data.get("task_id", "")
                         if task_id:
+                            self._current_task_id = task_id
                             await self._process_task(task_id)
+                            self._current_task_id = None
                         await self._redis.xack(STREAM_KEY, GROUP_NAME, msg_id)
 
             except asyncio.CancelledError:
@@ -64,9 +74,44 @@ class TaskWorker:
                 logger.exception("Error processing message")
                 await asyncio.sleep(2)
 
+        await self._cleanup()
+
+    async def _cleanup(self):
+        """Limpieza al cerrar el worker: marca tarea actual como failed si existe."""
+        logger.info("Worker shutting down, cleaning up...")
+
+        # Si hay una tarea en progreso, marcarla como failed
+        if self._current_task_id:
+            logger.warning("Worker interrupted while processing task %s, marking as failed", self._current_task_id)
+            try:
+                async with async_session() as db:
+                    result = await db.execute(select(Task).where(Task.id == self._current_task_id))
+                    task = result.scalar_one_or_none()
+                    if task and task.status == TaskStatus.IN_PROGRESS:
+                        task.status = TaskStatus.FAILED
+                        task.error_message = "Worker shutdown during processing"
+                        await db.commit()
+
+                    # Marcar ejecuciones running como failed
+                    exec_result = await db.execute(
+                        select(Execution).where(
+                            Execution.task_id == self._current_task_id,
+                            Execution.status == ExecutionStatus.RUNNING,
+                        )
+                    )
+                    for execution in exec_result.scalars().all():
+                        execution.status = ExecutionStatus.FAILED
+                        execution.error_message = "Worker shutdown during processing"
+                    await db.commit()
+            except Exception:
+                logger.exception("Failed to cleanup task %s during shutdown", self._current_task_id)
+
+        # Cerrar conexión Redis
         if self._redis:
-            await self._redis.aclose()
-        logger.info("Worker stopped")
+            with contextlib.suppress(Exception):
+                await self._redis.aclose()
+
+        logger.info("Worker cleanup complete")
 
     async def _process_task(self, task_id: str):
         logger.info("Processing task %s", task_id)
@@ -126,6 +171,8 @@ class TaskWorker:
             "branch_name": "",
             "current_subtask_index": 0,
             "results": [],
+            "audit_passed": False,
+            "audit_summary": "",
             "workspace_path": workspace_path,
             "pr_url": "",
             "source_chat_id": task.source_chat_id or "",
@@ -161,6 +208,8 @@ class TaskWorker:
                     execution.output_data = {
                         "results": final_state.get("results", []),
                         "branch_name": final_state.get("branch_name", ""),
+                        "audit_passed": final_state.get("audit_passed", False),
+                        "audit_summary": final_state.get("audit_summary", ""),
                     }
 
                     await db.commit()
@@ -198,7 +247,10 @@ class TaskWorker:
             logger.warning("Failed to send Telegram notification for task %s", task_id)
 
     def stop(self):
+        """Señal de parada: el worker termina su tarea actual y se cierra."""
+        logger.info("Stop signal received, finishing current task...")
         self._running = False
+        self._shutdown_event.set()
 
 
 async def main():

@@ -1,6 +1,7 @@
 from langgraph.graph import END, StateGraph
 
 from agentforge.agents.leader.nodes import (
+    audit,
     clarify,
     consolidate,
     dispatch,
@@ -19,11 +20,15 @@ def build_leader_graph():
     """Construye y compila el grafo del Agente Líder.
 
     Flujo:
-        receive_task → load_context → clarify →(necesita?)→ wait_clarification → plan
-                                                    ↓ no
-                                                   plan → dispatch → monitor
-                                                             ↑           |
-                                                             +-- (más?) -+→ consolidate → END
+        receive_task → load_context → clarify →(necesita?)→ wait_clarification
+                                                    ↓ no                ↓
+                                                   plan ←───────────────┘
+                                                    ↓
+                                                 dispatch → monitor
+                                                    ↑           |
+                                                    +-- (más?) -+
+                                                                ↓
+                                                              audit → consolidate → END
     """
     graph = StateGraph(LeaderState)
 
@@ -34,6 +39,7 @@ def build_leader_graph():
     graph.add_node("plan", plan)
     graph.add_node("dispatch", dispatch)
     graph.add_node("monitor", monitor)
+    graph.add_node("audit", audit)
     graph.add_node("consolidate", consolidate)
 
     graph.set_entry_point("receive_task")
@@ -55,9 +61,11 @@ def build_leader_graph():
         should_continue,
         {
             "dispatch": "dispatch",
+            "audit": "audit",
             "consolidate": "consolidate",
         },
     )
+    graph.add_edge("audit", "consolidate")
     graph.add_edge("consolidate", END)
 
     return graph.compile()

@@ -20,6 +20,17 @@ class BackendAgent(BaseAgent):
     async def execute(self, subtask: dict, context: str, workspace_path: str) -> AgentResult:
         logger.info("BackendAgent executing: %s", subtask.get("title", ""))
 
+        project_id = subtask.get("project_id", "")
+        memory = self.get_memory(project_id) if project_id else None
+
+        # Recuperar memoria relevante del agente
+        memory_context = ""
+        if memory:
+            try:
+                memory_context = await memory.recall_as_context(subtask.get("description", ""), n_results=5)
+            except Exception:
+                logger.debug("Could not load agent memory, continuing without it")
+
         # Leer archivos existentes mencionados en la subtarea
         existing_files_context = ""
         for file_path in subtask.get("files", []):
@@ -29,8 +40,12 @@ class BackendAgent(BaseAgent):
 
         conventions = self._detect_conventions(workspace_path)
 
+        full_context = context[:3000]
+        if memory_context:
+            full_context = f"{memory_context}\n\n{context[:2500]}"
+
         system_prompt = BACKEND_SYSTEM_PROMPT.format(
-            project_context=context[:3000],
+            project_context=full_context,
             conventions=conventions,
         )
         user_prompt = BACKEND_TASK_PROMPT.format(
@@ -90,6 +105,17 @@ class BackendAgent(BaseAgent):
                 files_created.append(test_path)
 
         summary = result_data.get("summary", f"Generated {len(files_created)} files")
+
+        # Almacenar decisión en memoria del agente
+        if memory and (files_created or files_modified):
+            try:
+                await memory.store_decision(
+                    decision=summary,
+                    context=subtask.get("description", ""),
+                    files=files_created + files_modified,
+                )
+            except Exception:
+                logger.debug("Could not store decision in agent memory")
 
         logger.info(
             "BackendAgent completed: %d created, %d modified",

@@ -225,11 +225,18 @@ async def dispatch(state: LeaderState) -> dict:
     subtask["project_id"] = state.get("project_id", "")
 
     agent = _get_agent(subtask["agent"])
-    result = await agent.execute(
-        subtask=subtask,
-        context=state.get("rag_context", ""),
-        workspace_path=state.get("workspace_path", ""),
-    )
+
+    from agentforge.observability.tracing import trace_agent_execution
+
+    async with trace_agent_execution(subtask["agent"], state["task_id"], state.get("project_id", "")) as span:
+        result = await agent.execute(
+            subtask=subtask,
+            context=state.get("rag_context", ""),
+            workspace_path=state.get("workspace_path", ""),
+        )
+        span.set_attribute("agent.success", result.success)
+        span.set_attribute("agent.tokens_used", result.tokens_used)
+        span.set_attribute("agent.files_created", len(result.files_created))
 
     subtask["status"] = "completed" if result.success else "failed"
     subtask["output"] = {

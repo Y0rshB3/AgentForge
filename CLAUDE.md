@@ -6,47 +6,58 @@ Sistema multi-agente de desarrollo autónomo de software.
 
 - Python 3.11+, FastAPI, SQLAlchemy async, Alembic
 - LangGraph (orquestación), LiteLLM (abstracción LLM)
-- ChromaDB (RAG), sentence-transformers / OpenAI embeddings
+- ChromaDB (RAG + memoria por agente), sentence-transformers / OpenAI embeddings
 - Redis Streams (cola de mensajes), PostgreSQL (persistencia)
+- Playwright (QA browser automation, visual regression)
+- React 18 + Vite + Tailwind (dashboard)
 - Docker Compose para infraestructura
 
 ## Estructura
 
 ```
 src/agentforge/
-├── agents/         # Agentes: leader (LangGraph), backend
-├── api/v1/         # FastAPI endpoints
-├── db/models/      # SQLAlchemy models
-├── git/            # GitHub adapter, git operations
-├── llm/            # LLM Router (LiteLLM), prompts
-├── rag/            # ChromaDB, scanner, embeddings, retriever
-├── telegram/       # Bot + handlers
-├── utils/          # Crypto (AES-256)
-└── worker/         # Redis Streams consumer
+├── agents/           # leader (LangGraph), backend, frontend, qa, auditor
+├── api/v1/           # health, projects, tasks, executions, agents, auth, metrics, webhooks
+├── auth/             # JWT, password hashing, role-based deps
+├── db/models/        # Project, Task, Execution, Credential, User, Tenant
+├── git/              # GitHub, GitLab, Bitbucket adapters + factory
+├── integrations/     # ClickUp, Jira, Linear, Asana
+├── llm/              # LLM Router (LiteLLM), prompts por agente
+├── memory/           # Memoria persistente por agente (ChromaDB)
+├── observability/    # OpenTelemetry tracing, LangSmith
+├── rag/              # ChromaDB, scanner (incremental), embeddings, retriever
+├── telegram/         # Bot + handlers (/nueva, /estado, /proyectos, /escanear)
+├── utils/            # Crypto (AES-256)
+└── worker/           # Redis Streams consumer con graceful shutdown
+dashboard/            # React 18 + Vite + Tailwind
 ```
+
+## Leader Graph (LangGraph)
+
+```
+receive_task → load_context → clarify → plan → dispatch → monitor → audit → consolidate → END
+```
+
+- `clarify`: evalúa si la tarea es ambigua, genera preguntas via Telegram
+- `audit`: AuditorAgent como gate obligatorio pre-PR, bloquea si hay issues de seguridad
+- `dispatch`: inyecta tracing OpenTelemetry por agente
 
 ## Comandos
 
 ```bash
-# Levantar infra
-docker compose up -d
+# === DESARROLLO ===
+docker compose up -d                    # Levantar infra (PostgreSQL, Redis, ChromaDB)
+alembic upgrade head                    # Migraciones
+uvicorn agentforge.main:app --port 8080 # API
+python -m agentforge.worker.task_worker # Worker
+python -m agentforge.telegram.bot       # Telegram bot
+cd dashboard && npm install && npm run dev  # Dashboard
 
-# Migraciones
-alembic upgrade head
+# === PRODUCCIÓN ===
+docker compose -f docker-compose.prod.yml up -d  # Todo containerizado
 
-# Correr API
-uvicorn agentforge.main:app --host 0.0.0.0 --port 8080
-
-# Correr worker
-python -m agentforge.worker.task_worker
-
-# Correr Telegram bot
-python -m agentforge.telegram.bot
-
-# Tests
+# === TESTS ===
 pytest tests/ -v --ignore=tests/test_api/test_projects.py --ignore=tests/test_api/test_tasks.py
-
-# Lint
 ruff check src/ tests/
 ```
 
@@ -58,3 +69,6 @@ ruff check src/ tests/
 - Embeddings: `EMBEDDING_PROVIDER=local` (gratis) o `openai`
 - Credenciales por proyecto cifradas con Fernet (AES-256)
 - GitHub token es por proyecto, Anthropic/Telegram keys son globales
+- Auth: JWT con roles (admin, lead, viewer), multi-tenant por namespace
+- Memoria: cada agente tiene su propia colección ChromaDB por proyecto
+- Observabilidad: OpenTelemetry spans por agente, LangSmith para LLM calls

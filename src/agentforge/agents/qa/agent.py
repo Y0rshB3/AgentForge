@@ -116,6 +116,45 @@ class QAAgent(BaseAgent):
 
         return results
 
+    async def run_visual_regression(self, workspace_path: str, app_url: str) -> dict:
+        """Ejecuta visual regression test comparando screenshots contra baseline."""
+        from agentforge.agents.qa.visual_regression import PerformanceTimer, VisualRegressionChecker
+
+        results = {"visual_regression": [], "performance": [], "console_errors": []}
+
+        try:
+            from playwright.async_api import async_playwright
+
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                page = await browser.new_page()
+
+                checker = VisualRegressionChecker(workspace_path)
+                timer = PerformanceTimer()
+
+                # Captura screenshots en los 3 breakpoints
+                for bp_name, viewport in PerformanceTimer.BREAKPOINTS.items():
+                    await page.set_viewport_size(viewport)
+                    await page.goto(app_url, wait_until="networkidle")
+                    await checker.capture_screenshot(page, f"home_{bp_name}", viewport)
+
+                # Comparar con baseline
+                vr_results = await checker.compare_all()
+                results["visual_regression"] = vr_results
+
+                # Performance
+                perf_results = await timer.measure_across_breakpoints(page, app_url)
+                results["performance"] = perf_results
+
+                await browser.close()
+
+        except ImportError:
+            logger.warning("Playwright not installed, skipping visual regression")
+        except Exception as e:
+            logger.warning("Visual regression failed: %s", e)
+
+        return results
+
     def _extract_json(self, text: str) -> dict:
         match = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", text)
         if match:

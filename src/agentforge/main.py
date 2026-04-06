@@ -8,7 +8,11 @@ from agentforge.db.engine import init_db
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from agentforge.observability.tracing import init_langsmith, init_tracing
+
     await init_db()
+    init_tracing()
+    init_langsmith()
     yield
 
 

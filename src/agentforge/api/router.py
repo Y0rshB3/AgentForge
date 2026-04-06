@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from agentforge.api.v1 import agents, auth, executions, health, metrics, projects, tasks, webhooks
+from agentforge.api.v1 import agents, auth, executions, health, metrics, plugins, projects, tasks, webhooks
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -11,3 +11,4 @@ api_router.include_router(executions.router)
 api_router.include_router(agents.router)
 api_router.include_router(webhooks.router)
 api_router.include_router(metrics.router)
+api_router.include_router(plugins.router)

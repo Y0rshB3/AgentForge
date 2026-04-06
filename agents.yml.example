@@ -1,0 +1,26 @@
+# Ejemplo de configuración de agentes custom (plugins)
+# Copia este archivo como agents.yml para registrar agentes personalizados
+#
+# Cada agente debe:
+# 1. Heredar de agentforge.agents.base.BaseAgent
+# 2. Implementar agent_type (property) y execute()
+# 3. Estar instalado en el PYTHONPATH del worker
+
+agents:
+  # - name: devops
+  #   module: my_agents.devops
+  #   class: DevOpsAgent
+  #   model: anthropic/claude-sonnet-4-20250514
+  #   description: Maneja infraestructura, Docker, CI/CD pipelines
+
+  # - name: database
+  #   module: my_agents.database
+  #   class: DatabaseAgent
+  #   model: anthropic/claude-sonnet-4-20250514
+  #   description: Especializado en migraciones, queries, optimización SQL
+
+  # - name: docs
+  #   module: my_agents.documentation
+  #   class: DocsAgent
+  #   model: anthropic/claude-3-5-haiku-20241022
+  #   description: Genera documentación técnica, READMEs, ADRs

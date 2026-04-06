@@ -8,6 +8,7 @@ from agentforge.agents.base import BaseAgent
 from agentforge.agents.frontend.agent import FrontendAgent
 from agentforge.agents.leader.state import LeaderState
 from agentforge.agents.qa.agent import QAAgent
+from agentforge.hooks.events import Event, event_bus
 from agentforge.llm.prompts.leader import LEADER_PLAN_PROMPT, LEADER_SYSTEM_PROMPT
 from agentforge.llm.router import llm_router
 from agentforge.rag.retriever import RetrievalEngine
@@ -226,6 +227,11 @@ async def dispatch(state: LeaderState) -> dict:
 
     agent = _get_agent(subtask["agent"])
 
+    await event_bus.emit(Event.AGENT_STARTED, {
+        "agent_type": subtask["agent"], "task_id": state["task_id"],
+        "subtask_id": subtask["id"], "title": subtask["title"],
+    })
+
     from agentforge.observability.tracing import trace_agent_execution
 
     async with trace_agent_execution(subtask["agent"], state["task_id"], state.get("project_id", "")) as span:
@@ -237,6 +243,13 @@ async def dispatch(state: LeaderState) -> dict:
         span.set_attribute("agent.success", result.success)
         span.set_attribute("agent.tokens_used", result.tokens_used)
         span.set_attribute("agent.files_created", len(result.files_created))
+
+    event_name = Event.AGENT_COMPLETED if result.success else Event.AGENT_FAILED
+    await event_bus.emit(event_name, {
+        "agent_type": subtask["agent"], "task_id": state["task_id"],
+        "subtask_id": subtask["id"], "summary": result.summary,
+        "tokens_used": result.tokens_used, "error": result.error,
+    })
 
     subtask["status"] = "completed" if result.success else "failed"
     subtask["output"] = {
@@ -263,16 +276,27 @@ async def dispatch(state: LeaderState) -> dict:
 
 def _get_agent(agent_type: str) -> BaseAgent:
     from agentforge.agents.auditor.agent import AuditorAgent
+    from agentforge.plugins.registry import plugin_registry
 
-    agents = {
+    # Built-in agents
+    builtin_agents = {
         "backend": BackendAgent,
         "frontend": FrontendAgent,
         "qa": QAAgent,
         "auditor": AuditorAgent,
     }
-    agent_cls = agents.get(agent_type)
-    if not agent_cls:
-        raise ValueError(f"Unknown agent type: {agent_type}. Available: {list(agents.keys())}")
+
+    agent_cls = builtin_agents.get(agent_type)
+    if agent_cls:
+        return agent_cls()
+
+    # Plugin agents (custom registrados via YAML o API)
+    plugin_agent = plugin_registry.get_agent(agent_type)
+    if plugin_agent:
+        return plugin_agent
+
+    available = list(builtin_agents.keys()) + [a["name"] for a in plugin_registry.list_agents()]
+    raise ValueError(f"Unknown agent type: {agent_type}. Available: {available}")
     return agent_cls()
 
 
@@ -367,6 +391,12 @@ async def audit(state: LeaderState) -> dict:
             )
     except Exception:
         pass
+
+    audit_event = Event.AUDIT_PASSED if audit_result.success else Event.AUDIT_BLOCKED
+    await event_bus.emit(audit_event, {
+        "task_id": state["task_id"], "summary": audit_result.summary,
+        "files_reviewed": all_files, "tokens_used": audit_result.tokens_used,
+    })
 
     logger.info("Audit result: passed=%s summary=%s", audit_result.success, audit_result.summary[:100])
 
@@ -487,6 +517,10 @@ async def _git_consolidate(state: LeaderState, successful_results: list[dict]) -
                 base=state.get("project_branch", "main"),
             )
             adapter.close()
+            await event_bus.emit(Event.PR_CREATED, {
+                "task_id": state["task_id"], "pr_url": pr_result.url,
+                "pr_number": pr_result.number, "branch": branch_name,
+            })
             return pr_result.url
 
     except Exception as e:

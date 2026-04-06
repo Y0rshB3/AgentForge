@@ -47,3 +47,11 @@ async def update_agent_model(agent_type: str, payload: AgentModelUpdate):
     )
     llm_router.set_agent_model(agent_type, config)
     return {"message": f"Model updated for agent {agent_type}", "model": payload.model_id}
+
+
+@router.get("/hooks")
+async def list_hooks():
+    """Lista todos los hooks registrados en el event bus."""
+    from agentforge.hooks.events import event_bus
+
+    return {"hooks": event_bus.list_handlers()}

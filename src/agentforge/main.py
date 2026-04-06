@@ -9,10 +9,12 @@ from agentforge.db.engine import init_db
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from agentforge.observability.tracing import init_langsmith, init_tracing
+    from agentforge.plugins.registry import plugin_registry
 
     await init_db()
     init_tracing()
     init_langsmith()
+    plugin_registry.load_from_yaml("agents.yml")
     yield
 
 

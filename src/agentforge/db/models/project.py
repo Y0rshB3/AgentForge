@@ -1,8 +1,9 @@
+import datetime
 import enum
 import uuid
 
+from sqlalchemy import DateTime, String, Text
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy import String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from agentforge.db.base import Base, TimestampMixin
@@ -25,6 +26,7 @@ class Project(TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     rag_indexed: Mapped[bool] = mapped_column(default=False)
     rag_collection_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    last_scan_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     tasks: Mapped[list["Task"]] = relationship(back_populates="project", lazy="selectin")
     credentials: Mapped[list["Credential"]] = relationship(back_populates="project", lazy="selectin")

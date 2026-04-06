@@ -70,14 +70,17 @@ async def get_project(project_id: UUID, db: AsyncSession = Depends(get_db)):
     return project
 
 
-async def _run_scan(project_id: str, repo_path: str) -> None:
-    """Background task que ejecuta el escaneo RAG."""
+async def _run_scan(project_id: str, repo_path: str, since_timestamp: float | None = None) -> None:
+    """Background task que ejecuta el escaneo RAG (full o incremental)."""
+    import datetime
+
     from agentforge.db.engine import async_session
     from agentforge.rag.scanner import ProjectScanner
 
     scanner = ProjectScanner(project_id, repo_path)
-    chunks_count = await scanner.scan()
-    logger.info("Scan completed: %d chunks indexed for project %s", chunks_count, project_id)
+    chunks_count = await scanner.scan(since_timestamp=since_timestamp)
+    mode = "incremental" if since_timestamp else "full"
+    logger.info("Scan completed (%s): %d chunks indexed for project %s", mode, chunks_count, project_id)
 
     async with async_session() as db:
         result = await db.execute(select(Project).where(Project.id == project_id))
@@ -85,6 +88,7 @@ async def _run_scan(project_id: str, repo_path: str) -> None:
         if project:
             project.rag_indexed = True
             project.rag_collection_name = f"project_{project_id.replace('-', '_')}"
+            project.last_scan_at = datetime.datetime.now(datetime.UTC)
             await db.commit()
 
 
@@ -92,6 +96,7 @@ async def _run_scan(project_id: str, repo_path: str) -> None:
 async def scan_project(
     project_id: UUID,
     background_tasks: BackgroundTasks,
+    incremental: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(select(Project).where(Project.id == project_id))
@@ -99,11 +104,15 @@ async def scan_project(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # En Fase 1, el repo debe estar clonado previamente en workspace_dir
     from agentforge.config import settings
 
     repo_name = project.repo_url.rstrip("/").split("/")[-1].replace(".git", "")
     repo_path = f"{settings.workspace_dir}/{repo_name}"
 
-    background_tasks.add_task(_run_scan, str(project.id), repo_path)
-    return {"message": "Scan started", "project_id": str(project.id)}
+    since_timestamp = None
+    if incremental and project.last_scan_at:
+        since_timestamp = project.last_scan_at.timestamp()
+
+    background_tasks.add_task(_run_scan, str(project.id), repo_path, since_timestamp)
+    mode = "incremental" if since_timestamp else "full"
+    return {"message": f"Scan started ({mode})", "project_id": str(project.id)}

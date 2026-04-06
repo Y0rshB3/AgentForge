@@ -26,12 +26,29 @@ class ProjectScanner:
         self.repo_path = Path(repo_path)
         self.collection = chroma_manager.get_collection(project_id)
 
-    async def scan(self) -> int:
+    async def scan(self, since_timestamp: float | None = None) -> int:
+        """Escanea el repositorio e indexa en ChromaDB.
+
+        Args:
+            since_timestamp: si se provee, solo re-indexa archivos modificados después de este timestamp.
+                             Esto permite re-indexación incremental.
+        """
         chunks: list[str] = []
         metadatas: list[dict] = []
         ids: list[str] = []
+        files_scanned = 0
 
         for file_path in self._walk_files():
+            # Re-indexación incremental: solo archivos modificados
+            if since_timestamp is not None:
+                try:
+                    mtime = file_path.stat().st_mtime
+                    if mtime < since_timestamp:
+                        continue
+                except OSError:
+                    continue
+
+            files_scanned += 1
             file_chunks = self._chunk_file(file_path)
             for i, chunk in enumerate(file_chunks):
                 relative = str(file_path.relative_to(self.repo_path))
@@ -45,10 +62,15 @@ class ProjectScanner:
                 ids.append(chunk_id)
 
         if not chunks:
-            logger.warning("No indexable files found in %s", self.repo_path)
+            if since_timestamp:
+                logger.info("No modified files since last scan for %s", self.project_id)
+            else:
+                logger.warning("No indexable files found in %s", self.repo_path)
             return 0
 
-        logger.info("Generating embeddings for %d chunks from %s", len(chunks), self.repo_path)
+        mode = "incremental" if since_timestamp else "full"
+        logger.info("Generating embeddings for %d chunks (%s scan, %d files) from %s",
+                     len(chunks), mode, files_scanned, self.repo_path)
         embeddings = await get_embeddings(chunks)
 
         batch_size = 100
@@ -61,7 +83,7 @@ class ProjectScanner:
                 metadatas=metadatas[start:end],
             )
 
-        logger.info("Indexed %d chunks for project %s", len(chunks), self.project_id)
+        logger.info("Indexed %d chunks for project %s (%s)", len(chunks), self.project_id, mode)
         return len(chunks)
 
     def get_project_structure(self) -> str:

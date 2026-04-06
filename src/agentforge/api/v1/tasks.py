@@ -1,0 +1,91 @@
+import logging
+from uuid import UUID
+
+import redis.asyncio as aioredis
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from agentforge.api.deps import get_db
+from agentforge.config import settings
+from agentforge.db.models.task import Task, TaskPriority, TaskSource, TaskStatus
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+class TaskCreate(BaseModel):
+    project_id: UUID
+    title: str
+    description: str
+    priority: TaskPriority = TaskPriority.MEDIUM
+    source: TaskSource = TaskSource.API
+    source_chat_id: str | None = None
+
+
+class TaskResponse(BaseModel):
+    id: UUID
+    project_id: UUID
+    title: str
+    description: str
+    status: TaskStatus
+    priority: TaskPriority
+    source: TaskSource
+    branch_name: str | None
+    pr_url: str | None
+    pr_number: int | None
+    total_tokens: int
+    error_message: str | None
+
+    model_config = {"from_attributes": True}
+
+
+@router.post("/", response_model=TaskResponse, status_code=201)
+async def create_task(payload: TaskCreate, db: AsyncSession = Depends(get_db)):
+    task = Task(
+        project_id=payload.project_id,
+        title=payload.title,
+        description=payload.description,
+        priority=payload.priority,
+        source=payload.source,
+        source_chat_id=payload.source_chat_id,
+    )
+    db.add(task)
+    await db.commit()
+    await db.refresh(task)
+
+    # Publicar en Redis Streams para que el worker lo procese
+    try:
+        r = aioredis.from_url(settings.redis_url, decode_responses=True)
+        await r.xadd("tasks:pending", {"task_id": str(task.id)})
+        await r.aclose()
+    except Exception:
+        logger.warning("Failed to publish task %s to Redis, worker won't pick it up automatically", task.id)
+
+    return task
+
+
+@router.get("/", response_model=list[TaskResponse])
+async def list_tasks(
+    project_id: UUID | None = None,
+    status: TaskStatus | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(Task)
+    if project_id:
+        query = query.where(Task.project_id == project_id)
+    if status:
+        query = query.where(Task.status == status)
+    result = await db.execute(query.order_by(Task.created_at.desc()).limit(50))
+    return result.scalars().all()
+
+
+@router.get("/{task_id}", response_model=TaskResponse)
+async def get_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Task).where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task

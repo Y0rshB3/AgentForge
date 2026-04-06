@@ -1,0 +1,68 @@
+[project]
+name = "agentforge"
+version = "0.1.0"
+description = "Sistema multi-agente de desarrollo autónomo de software"
+requires-python = ">=3.11"
+dependencies = [
+    # Web
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.34.0",
+    # DB
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    # LLM
+    "litellm>=1.50.0",
+    "langchain-core>=0.3.0",
+    "langgraph>=0.2.0",
+    # RAG
+    "chromadb-client>=1.0.0",
+    "sentence-transformers>=3.0.0",
+    # Embeddings OpenAI (opcional, se usa sentence-transformers por defecto)
+    "openai>=1.60.0",
+    # Telegram
+    "python-telegram-bot>=21.0",
+    # Git
+    "PyGithub>=2.5.0",
+    "gitpython>=3.1.44",
+    # Infra
+    "redis>=5.2.0",
+    "pydantic-settings>=2.7.0",
+    "cryptography>=44.0.0",
+    "httpx>=0.28.0",
+    # Logging
+    "structlog>=24.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.9.0",
+    "mypy>=1.14.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentforge"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+plugins = ["pydantic.mypy"]

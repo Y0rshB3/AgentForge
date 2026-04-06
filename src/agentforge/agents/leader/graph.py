@@ -1,0 +1,50 @@
+from langgraph.graph import END, StateGraph
+
+from agentforge.agents.leader.nodes import (
+    consolidate,
+    dispatch,
+    load_context,
+    monitor,
+    plan,
+    receive_task,
+    should_continue,
+)
+from agentforge.agents.leader.state import LeaderState
+
+
+def build_leader_graph():
+    """Construye y compila el grafo del Agente Líder.
+
+    Flujo:
+        receive_task → load_context → plan → dispatch → monitor
+                                                ↑           |
+                                                +-- (más?) --+→ consolidate → END
+    """
+    graph = StateGraph(LeaderState)
+
+    graph.add_node("receive_task", receive_task)
+    graph.add_node("load_context", load_context)
+    graph.add_node("plan", plan)
+    graph.add_node("dispatch", dispatch)
+    graph.add_node("monitor", monitor)
+    graph.add_node("consolidate", consolidate)
+
+    graph.set_entry_point("receive_task")
+    graph.add_edge("receive_task", "load_context")
+    graph.add_edge("load_context", "plan")
+    graph.add_edge("plan", "dispatch")
+    graph.add_edge("dispatch", "monitor")
+    graph.add_conditional_edges(
+        "monitor",
+        should_continue,
+        {
+            "dispatch": "dispatch",
+            "consolidate": "consolidate",
+        },
+    )
+    graph.add_edge("consolidate", END)
+
+    return graph.compile()
+
+
+leader_graph = build_leader_graph()

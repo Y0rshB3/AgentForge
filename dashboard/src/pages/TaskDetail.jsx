@@ -23,18 +23,10 @@ const STEP_ICONS = {
   connected: '📡',
 }
 
-const AGENT_LABELS = {
-  leader: '👑 Leader',
-  backend: '⚙️ Backend',
-  frontend: '🎨 Frontend',
-  qa: '🧪 QA',
-  auditor: '🛡️ Auditor',
-  devops: '🚀 DevOps',
-  security: '🔒 Security',
-  documentation: '📝 Docs',
+const AGENT_ICONS = {
+  leader: '👑', backend: '⚙️', frontend: '🎨', qa: '🧪', auditor: '🛡️',
+  devops: '🚀', security: '🔒', documentation: '📝',
 }
-
-const getAgentLabel = (name) => AGENT_LABELS[name] || `🤖 ${name?.charAt(0).toUpperCase()}${name?.slice(1) || ''}`
 
 const STATUS_COLORS = {
   pending: 'text-gray-500',
@@ -53,6 +45,7 @@ export default function TaskDetail() {
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
   const [agentStates, setAgentStates] = useState({}) // {name: {status, message, files}}
+  const [projectAgents, setProjectAgents] = useState([]) // agents from project Team tab
   const wsRef = useRef(null)
   const eventsEndRef = useRef(null)
 
@@ -77,6 +70,10 @@ export default function TaskDetail() {
       ])
       setTask(t)
       setExecutions(execs)
+      // Load project agents for labels
+      if (t?.project_id) {
+        api.getProjectAgents(t.project_id).then(setProjectAgents).catch(() => {})
+      }
     } catch (e) {
       console.error('Failed to load task:', e)
     } finally {
@@ -162,6 +159,16 @@ export default function TaskDetail() {
 
   const addEvent = (event) => {
     setEvents(prev => [...prev, event])
+  }
+
+  // Build agent label from project agents (dynamic, not hardcoded)
+  const getAgentLabel = (name) => {
+    if (!name) return '🤖 Agent'
+    const pa = projectAgents.find(a => a.agent_type === name)
+    const icon = AGENT_ICONS[name] || '🤖'
+    const label = pa ? name.charAt(0).toUpperCase() + name.slice(1) : name.charAt(0).toUpperCase() + name.slice(1)
+    const role = pa?.role === 'leader' ? ' (Leader)' : ''
+    return `${icon} ${label}${role}`
   }
 
   const [starting, setStarting] = useState(false)
@@ -418,17 +425,25 @@ export default function TaskDetail() {
           </div>
 
           <div className="card p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white">Agent Team</h3>
-            {Object.keys(agentStates).length === 0 && executions.length === 0 ? (
+            <h3 className="text-sm font-semibold text-white">Agent Team ({projectAgents.length})</h3>
+            {projectAgents.length === 0 && Object.keys(agentStates).length === 0 ? (
               <p className="text-xs text-gray-600">Waiting for agents to activate...</p>
             ) : (
               <div className="space-y-2">
-                {Object.entries(agentStates).map(([name, state]) => (
+                {/* Show all project agents, merge with live state */}
+                {(projectAgents.length > 0
+                  ? projectAgents
+                      .filter(pa => pa.is_active)
+                      .map(pa => ({ name: pa.agent_type, role: pa.role, ...(agentStates[pa.agent_type] || { status: 'idle' }) }))
+                  : Object.entries(agentStates).map(([name, state]) => ({ name, ...state }))
+                ).map(({ name, role, ...state }) => (
                   <div key={name} className={`p-3 rounded-xl border transition-all ${
+                    role === 'leader' ? 'border-l-2 border-l-violet-500 ' : ''
+                  }${
                     state.status === 'working' ? 'bg-violet-500/5 border-violet-500/20' :
                     state.status === 'done' ? 'bg-emerald-500/5 border-emerald-500/15' :
                     state.status === 'failed' ? 'bg-red-500/5 border-red-500/15' :
-                    'bg-white/[0.02] border-white/[0.04]'
+                    'bg-white/[0.02] border-white/[0.06]'
                   }`}>
                     <div className="flex items-center gap-2 mb-1">
                       <span className={`w-2 h-2 rounded-full ${
@@ -440,8 +455,8 @@ export default function TaskDetail() {
                       <span className={`text-[9px] ml-auto ${
                         state.status === 'working' ? 'text-violet-400' :
                         state.status === 'done' ? 'text-emerald-400' :
-                        state.status === 'failed' ? 'text-red-400' : 'text-gray-500'
-                      }`}>{state.status}</span>
+                        state.status === 'failed' ? 'text-red-400' : 'text-gray-600'
+                      }`}>{state.status === 'idle' ? 'standby' : state.status}</span>
                     </div>
                     {state.message && <p className="text-[10px] text-gray-500 truncate">{state.message}</p>}
                     {state.files?.length > 0 && (

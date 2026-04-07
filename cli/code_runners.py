@@ -79,7 +79,7 @@ class ClaudeCodeRunner(BaseCodeRunner):
                       on_event=None) -> CodeRunnerResult:
         result = CodeRunnerResult()
 
-        cmd = ["claude", "-p", prompt, "--output-format", "stream-json"]
+        cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
 
         if self.auto_approve:
             cmd.append("--dangerously-skip-permissions")

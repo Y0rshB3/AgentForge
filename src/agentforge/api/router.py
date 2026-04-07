@@ -20,6 +20,7 @@ from agentforge.api.v1 import (
     projects,
     repositories,
     search,
+    task_chat,
     tasks,
     teams,
     terminal,
@@ -53,6 +54,7 @@ api_router.include_router(project_agents.router, dependencies=_auth)
 api_router.include_router(repositories.router, dependencies=_auth)
 api_router.include_router(file_browser.router, dependencies=_auth)
 api_router.include_router(tasks.router, dependencies=_auth)
+api_router.include_router(task_chat.router, dependencies=_auth)
 api_router.include_router(executions.router, dependencies=_auth)
 api_router.include_router(agents.router, dependencies=_auth)
 api_router.include_router(notes.router, dependencies=_auth)

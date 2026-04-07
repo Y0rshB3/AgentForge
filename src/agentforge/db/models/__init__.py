@@ -10,6 +10,7 @@ from agentforge.db.models.project_team import ProjectTeam
 from agentforge.db.models.repository import ConnectionType, GitPlatform, Repository
 from agentforge.db.models.support_ticket import SupportTicket, TicketStatus
 from agentforge.db.models.task import Task, TaskPriority, TaskSource, TaskStatus
+from agentforge.db.models.task_message import TaskMessage
 from agentforge.db.models.team import Team, TeamMember, TeamRole
 from agentforge.db.models.tenant import Tenant
 from agentforge.db.models.todo import Todo, TodoPriority
@@ -21,7 +22,7 @@ __all__ = [
     "ConnectionType", "Credential", "AgentType", "Execution", "ExecutionStatus",
     "GitPlatform", "GlobalModel", "Note", "Notification", "NotificationType",
     "AgentRole", "Project", "ProjectAgent", "ProjectTeam", "Repository",
-    "SupportTicket", "Task", "TaskPriority", "TaskSource", "TaskStatus",
+    "SupportTicket", "Task", "TaskMessage", "TaskPriority", "TaskSource", "TaskStatus",
     "Team", "TeamMember", "TeamRole", "Tenant", "TicketStatus",
     "Todo", "TodoPriority", "User", "UserApiKey", "UserRole",
 ]

@@ -43,6 +43,10 @@ export const api = {
   respondToTask: (id, message) => post(`/tasks/${id}/respond`, { message }),
   reviewTask: (id, action, feedback = '') => post(`/tasks/${id}/review`, { action, feedback }),
 
+  // Task Chat
+  getTaskChat: (taskId) => request(`/tasks/${taskId}/chat/`),
+  sendTaskChat: (taskId, message) => post(`/tasks/${taskId}/chat/`, { message }),
+
   // Executions
   getExecutions: (taskId) => request(`/executions/by-task/${taskId}`),
 

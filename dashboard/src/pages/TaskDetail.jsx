@@ -45,10 +45,14 @@ export default function TaskDetail() {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
-  const [agentStates, setAgentStates] = useState({}) // {name: {status, message, files}}
-  const [projectAgents, setProjectAgents] = useState([]) // agents from project Team tab
+  const [agentStates, setAgentStates] = useState({})
+  const [projectAgents, setProjectAgents] = useState([])
+  const [chatMessages, setChatMessages] = useState([])
+  const [chatInput, setChatInput] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
   const wsRef = useRef(null)
   const eventsEndRef = useRef(null)
+  const chatEndRef = useRef(null)
 
   useEffect(() => {
     loadTask()
@@ -71,10 +75,11 @@ export default function TaskDetail() {
       ])
       setTask(t)
       setExecutions(execs)
-      // Load project agents for labels
+      // Load project agents and chat history
       if (t?.project_id) {
         api.getProjectAgents(t.project_id).then(setProjectAgents).catch(() => {})
       }
+      api.getTaskChat(id).then(setChatMessages).catch(() => {})
     } catch (e) {
       console.error('Failed to load task:', e)
     } finally {
@@ -230,6 +235,23 @@ export default function TaskDetail() {
     }
   }
 
+  const handleSendChat = async () => {
+    if (!chatInput.trim()) return
+    setChatLoading(true)
+    const userMsg = { role: 'user', content: chatInput, created_at: new Date().toISOString() }
+    setChatMessages(prev => [...prev, userMsg])
+    setChatInput('')
+    try {
+      const reply = await api.sendTaskChat(id, chatInput)
+      setChatMessages(prev => [...prev, reply])
+    } catch (e) {
+      setChatMessages(prev => [...prev, { role: 'assistant', content: `Error: ${e.message}`, created_at: new Date().toISOString() }])
+    } finally {
+      setChatLoading(false)
+      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100)
+    }
+  }
+
   const handleReview = async (action) => {
     setReviewing(true)
     try {
@@ -368,6 +390,58 @@ export default function TaskDetail() {
       <div className="grid grid-cols-3 gap-6">
         {/* Left: Live Timeline */}
         <div className="col-span-2 space-y-4">
+          {/* Chat — planning conversation */}
+          <div className="card p-4">
+            <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
+              💬 Task Chat
+              {chatMessages.length > 0 && <span className="text-xs text-gray-600">({chatMessages.length} messages)</span>}
+            </h3>
+
+            <div className="max-h-64 overflow-y-auto space-y-3 mb-3">
+              {chatMessages.length === 0 && !chatLoading && (
+                <p className="text-xs text-gray-600 text-center py-4">Ask the Leader to analyze this task, clarify requirements, or plan the execution.</p>
+              )}
+              {chatMessages.map((msg, i) => (
+                <div key={msg.id || i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  <div className={`max-w-[85%] px-3 py-2 rounded-xl text-xs ${
+                    msg.role === 'user'
+                      ? 'bg-violet-500/10 text-violet-300 border border-violet-500/15'
+                      : 'bg-white/[0.03] text-gray-300 border border-white/[0.06]'
+                  }`}>
+                    {msg.role === 'assistant' && <span className="text-[10px] text-violet-400 font-medium block mb-1">👑 Leader</span>}
+                    <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                    {msg.metadata_?.rag_files?.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {msg.metadata_.rag_files.slice(0, 5).map(f => (
+                          <span key={f} className="text-[9px] text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded font-mono">{f.split('/').pop()}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {chatLoading && (
+                <div className="flex items-center gap-2 text-xs text-gray-500">
+                  <div className="w-3 h-3 border border-violet-500/30 border-t-violet-500 rounded-full animate-spin"></div>
+                  Leader is thinking...
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            <div className="flex gap-2">
+              <input value={chatInput} onChange={e => setChatInput(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSendChat()}
+                placeholder="Ask about the task, clarify requirements..."
+                disabled={chatLoading}
+                className="flex-1 px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-xs text-gray-300 placeholder-gray-600 focus:outline-none focus:ring-1 focus:ring-violet-500/25 disabled:opacity-50" />
+              <button onClick={handleSendChat} disabled={chatLoading || !chatInput.trim()}
+                className="px-3 py-2 bg-violet-500/10 border border-violet-500/15 rounded-lg text-violet-400 text-xs hover:bg-violet-500/20 disabled:opacity-50">
+                Send
+              </button>
+            </div>
+          </div>
+
           {/* Connection status */}
           <div className="flex items-center gap-2">
             <div className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-600'}`}></div>

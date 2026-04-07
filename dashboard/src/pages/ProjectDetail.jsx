@@ -331,7 +331,8 @@ export default function ProjectDetail() {
                       {status.replace('_', ' ')} ({filtered.length})
                     </p>
                     {filtered.map(t => (
-                      <div key={t.id} className="card-glow p-4 flex items-center justify-between mb-2">
+                      <div key={t.id} onClick={() => navigate(`/tasks/${t.id}`)}
+                        className="card-glow p-4 flex items-center justify-between mb-2 cursor-pointer">
                         <div className="flex items-center gap-3">
                           <span className={`w-2.5 h-2.5 rounded-full ${
                             status === 'completed' ? 'bg-emerald-500' :

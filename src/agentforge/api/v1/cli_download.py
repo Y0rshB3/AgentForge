@@ -123,6 +123,15 @@ async def download_cli():
     return PlainTextResponse("CLI file not found", status_code=404)
 
 
+@router.get("/download-mcp")
+async def download_mcp():
+    """Descarga el MCP server."""
+    mcp_path = CLI_PATH.parent / "mcp_server.py"
+    if mcp_path.exists():
+        return FileResponse(mcp_path, media_type="text/x-python", filename="mcp_server.py")
+    return PlainTextResponse("MCP server not found", status_code=404)
+
+
 @router.get("/download-runners")
 async def download_runners():
     """Descarga el módulo de code runners."""

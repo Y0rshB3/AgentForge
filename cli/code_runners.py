@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 
 class CodeRunnerResult:
@@ -58,12 +59,13 @@ class ClaudeCodeRunner(BaseCodeRunner):
 
     name = "claude"
 
-    def __init__(self, auto_approve=True, model=None, max_budget=None, agents=None, active_agent=None):
+    def __init__(self, auto_approve=True, model=None, max_budget=None, agents=None, active_agent=None, use_mcp=True):
         self.auto_approve = auto_approve
         self.model = model
         self.max_budget = max_budget
-        self.agents = agents  # dict of {name: {description, prompt}} for --agents
-        self.active_agent = active_agent  # which agent to activate via --agent
+        self.agents = agents
+        self.active_agent = active_agent
+        self.use_mcp = use_mcp  # Use MCP instead of --append-system-prompt for RAG
 
     def detect(self) -> bool:
         return shutil.which("claude") is not None
@@ -84,9 +86,21 @@ class ClaudeCodeRunner(BaseCodeRunner):
         if self.auto_approve:
             cmd.append("--dangerously-skip-permissions")
 
-        if context:
-            # Append RAG context as system prompt
-            cmd.extend(["--append-system-prompt", f"Project context from RAG index:\n{context}"])
+        # RAG context: prefer MCP (Claude searches when needed) over static context dump
+        mcp_config = Path.home() / ".claude" / "mcp_servers.json"
+        if self.use_mcp and mcp_config.exists():
+            try:
+                mcp_data = json.loads(mcp_config.read_text())
+                if "agentforge" in mcp_data:
+                    # MCP is configured — Claude Code will use rag_search tool directly
+                    pass  # No need to append context, MCP handles it
+                elif context:
+                    cmd.extend(["--append-system-prompt", f"Project context from RAG:\n{context}"])
+            except Exception:
+                if context:
+                    cmd.extend(["--append-system-prompt", f"Project context from RAG:\n{context}"])
+        elif context:
+            cmd.extend(["--append-system-prompt", f"Project context from RAG:\n{context}"])
 
         if self.model:
             cmd.extend(["--model", self.model])

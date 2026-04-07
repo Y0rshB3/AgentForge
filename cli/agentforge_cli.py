@@ -934,6 +934,101 @@ def cmd_exec(args):
     sys.exit(result.returncode)
 
 
+# ─── INSTALL MCP ─────────────────────────────────────────────────────
+
+def cmd_install_mcp(args):
+    """Instala el MCP server de AgentForge en Claude Code."""
+    config = load_config()
+    if not config.get("token"):
+        print("\n  \033[31m✗\033[0m Not logged in. Run: agentforge login\n")
+        sys.exit(1)
+
+    # Path del MCP server
+    mcp_server_path = str(CONFIG_DIR / "bin" / "mcp_server.py")
+
+    # Descargar el MCP server
+    api_url = config.get("api_url", DEFAULT_API)
+    print(f"\n  \033[36m⟳\033[0m Installing AgentForge MCP server...")
+
+    try:
+        import urllib.request
+        req = urllib.request.Request(f"{api_url}/api/v1/cli/download-mcp")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            mcp_content = resp.read()
+        Path(mcp_server_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(mcp_server_path).write_bytes(mcp_content)
+        os.chmod(mcp_server_path, 0o755)
+        print(f"    Downloaded MCP server to {mcp_server_path}")
+    except Exception as e:
+        print(f"    \033[33m⚠\033[0m Download failed ({e}), using local copy")
+        # Fallback: copy from same directory
+        local_mcp = Path(__file__).parent / "mcp_server.py"
+        if local_mcp.exists():
+            import shutil
+            shutil.copy(local_mcp, mcp_server_path)
+            os.chmod(mcp_server_path, 0o755)
+
+    # Configurar en Claude Code
+    claude_config_dir = Path.home() / ".claude"
+    mcp_config_file = claude_config_dir / "mcp_servers.json"
+
+    # Leer config existente
+    mcp_config = {}
+    if mcp_config_file.exists():
+        try:
+            mcp_config = json.loads(mcp_config_file.read_text())
+        except Exception:
+            pass
+
+    # Agregar/actualizar AgentForge MCP
+    mcp_config["agentforge"] = {
+        "command": sys.executable or "python3",
+        "args": [mcp_server_path],
+        "env": {
+            "AGENTFORGE_API_URL": api_url,
+            "AGENTFORGE_TOKEN": config.get("token", ""),
+        },
+    }
+
+    claude_config_dir.mkdir(parents=True, exist_ok=True)
+    mcp_config_file.write_text(json.dumps(mcp_config, indent=2))
+
+    print(f"    Configured in {mcp_config_file}")
+    print(f"\n  \033[32m✓\033[0m AgentForge MCP installed!")
+    print(f"\n    Claude Code now has these tools:")
+    print(f"      • rag_search    — Search code in your projects")
+    print(f"      • list_projects — List your projects")
+    print(f"      • project_files — See indexed files")
+    print(f"      • get_tasks     — View project tasks")
+    print(f"      • get_agents    — View project agents")
+    print(f"\n    Restart Claude Code to activate.\n")
+
+
+def cmd_uninstall_mcp(args):
+    """Desinstala el MCP server de Claude Code."""
+    mcp_config_file = Path.home() / ".claude" / "mcp_servers.json"
+
+    if mcp_config_file.exists():
+        try:
+            mcp_config = json.loads(mcp_config_file.read_text())
+            if "agentforge" in mcp_config:
+                del mcp_config["agentforge"]
+                mcp_config_file.write_text(json.dumps(mcp_config, indent=2))
+                print("\n  \033[32m✓\033[0m AgentForge MCP removed from Claude Code.\n")
+            else:
+                print("\n  AgentForge MCP not found in config.\n")
+        except Exception as e:
+            print(f"\n  \033[31m✗\033[0m Error: {e}\n")
+    else:
+        print("\n  No MCP config found.\n")
+
+    # Remove MCP server file
+    mcp_path = CONFIG_DIR / "bin" / "mcp_server.py"
+    if mcp_path.exists():
+        mcp_path.unlink()
+        print(f"  Removed {mcp_path}")
+
+
 # ─── UNINSTALL ────────────────────────────────────────────────────────
 
 def cmd_uninstall(args):
@@ -1015,6 +1110,10 @@ def main():
     exec_p = sub.add_parser("exec", help="Run command")
     exec_p.add_argument("command", nargs="+")
 
+    # mcp
+    sub.add_parser("install-mcp", help="Install AgentForge MCP server in Claude Code")
+    sub.add_parser("uninstall-mcp", help="Remove AgentForge MCP from Claude Code")
+
     # uninstall
     sub.add_parser("uninstall", help="Remove CLI from your machine")
 
@@ -1034,6 +1133,8 @@ def main():
         "status": cmd_status,
         "projects": cmd_projects,
         "exec": cmd_exec,
+        "install-mcp": cmd_install_mcp,
+        "uninstall-mcp": cmd_uninstall_mcp,
         "uninstall": cmd_uninstall,
         "help": cmd_help,
     }

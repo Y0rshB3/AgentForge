@@ -192,6 +192,10 @@ async def _handle_task_result(data: dict):
                 task.branch_name = data.get("branch_name", "")
                 task.total_tokens = data.get("tokens_used", 0)
                 task.error_message = data.get("error")
+                # Save Claude Code session ID for resume
+                if data.get("session_id"):
+                    task.session_id = data["session_id"]
+                    task.session_status = "closed" if success else "paused"
                 await db.commit()
     except Exception:
         logger.exception("Error updating task result: %s", task_id)

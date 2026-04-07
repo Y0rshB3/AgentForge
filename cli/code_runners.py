@@ -26,6 +26,8 @@ class CodeRunnerResult:
         self.files_modified = []
         self.tokens_used = 0
         self.error = None
+        self.session_id = None  # Claude Code session ID for resume
+        self.cost = 0
 
 
 class BaseCodeRunner(ABC):
@@ -78,10 +80,14 @@ class ClaudeCodeRunner(BaseCodeRunner):
             return "unknown"
 
     async def execute(self, prompt: str, cwd: str, context: str = "",
-                      on_event=None) -> CodeRunnerResult:
+                      on_event=None, resume_session: str | None = None) -> CodeRunnerResult:
         result = CodeRunnerResult()
 
-        cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
+        if resume_session:
+            cmd = ["claude", "--resume", resume_session, "-p", prompt,
+                   "--output-format", "stream-json", "--verbose"]
+        else:
+            cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
 
         if self.auto_approve:
             cmd.append("--dangerously-skip-permissions")
@@ -253,9 +259,16 @@ class ClaudeCodeRunner(BaseCodeRunner):
             tokens = event.get("total_tokens", 0)
             result.tokens_used = tokens
             result.cost = cost
+            result.session_id = event.get("session_id")
             if on_event:
                 summary = f"Cost: ${cost:.4f} | {tokens:,} tokens" if cost else f"{tokens:,} tokens"
                 await on_event("runner_completed", summary=summary, tokens=tokens)
+
+        # Capture session_id from any event that has it
+        if not result.session_id:
+            sid = event.get("session_id") or event.get("sessionId")
+            if sid:
+                result.session_id = sid
 
 
 class OpenCodeRunner(BaseCodeRunner):

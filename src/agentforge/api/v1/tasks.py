@@ -38,6 +38,8 @@ class TaskResponse(BaseModel):
     pr_number: int | None
     total_tokens: int
     error_message: str | None
+    session_id: str | None = None
+    session_status: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -118,6 +120,9 @@ async def start_task(
     task.status = TaskStatus.IN_PROGRESS
     await db.commit()
 
+    # If resuming an existing session
+    resume_session = task.session_id if task.session_id and task.session_status != "closed" else None
+
     sent = await send_to_worker({
         "type": "task_assigned",
         "task_id": str(task.id),
@@ -125,6 +130,7 @@ async def start_task(
         "description": task.description or "",
         "project_id": str(task.project_id),
         "mode": mode,
+        "resume_session": resume_session,
     })
 
     if not sent:
@@ -132,5 +138,45 @@ async def start_task(
         await db.commit()
         raise HTTPException(status_code=503, detail="Failed to send task to worker. Try again.")
 
+    task.session_status = "active"
+    await db.commit()
+
+    action = "Resumed" if resume_session else "Started"
     mode_label = "Code Runner (terminal)" if mode == "terminal" else "API analysis"
-    return {"message": f"Task sent to worker — {mode_label}", "task_id": str(task.id)}
+    return {"message": f"Task {action} — {mode_label}", "task_id": str(task.id)}
+
+
+class UserResponse(BaseModel):
+    message: str
+
+
+@router.post("/{task_id}/respond")
+async def respond_to_task(
+    task_id: UUID,
+    payload: UserResponse,
+    db: AsyncSession = Depends(get_db),
+):
+    """Envía una respuesta del usuario a la sesión activa de Claude Code."""
+    from agentforge.api.v1.worker_ws import send_to_worker
+
+    result = await db.execute(select(Task).where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(404, "Task not found")
+
+    if task.session_status != "waiting_input":
+        raise HTTPException(400, "Task is not waiting for input")
+
+    sent = await send_to_worker({
+        "type": "user_response",
+        "task_id": str(task.id),
+        "message": payload.message,
+        "session_id": task.session_id,
+    })
+
+    if not sent:
+        raise HTTPException(503, "No worker available to receive response")
+
+    task.session_status = "active"
+    await db.commit()
+    return {"message": "Response sent to worker"}

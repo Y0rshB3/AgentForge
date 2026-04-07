@@ -181,6 +181,8 @@ export default function TaskDetail() {
 
   const [starting, setStarting] = useState(false)
   const [showStartMenu, setShowStartMenu] = useState(false)
+  const [responseText, setResponseText] = useState('')
+  const [responding, setResponding] = useState(false)
 
   const handleStart = async (mode = 'terminal') => {
     setStarting(true)
@@ -194,6 +196,34 @@ export default function TaskDetail() {
       addEvent({ type: 'error', message: e.message, timestamp: new Date().toISOString() })
     } finally {
       setStarting(false)
+    }
+  }
+
+  const handleResume = async () => {
+    setStarting(true)
+    try {
+      await api.startTask(id, 'terminal')
+      setTask(prev => prev ? { ...prev, status: 'in_progress', session_status: 'active' } : prev)
+      addEvent({ type: 'task_started', message: 'Resuming session...', timestamp: new Date().toISOString() })
+    } catch (e) {
+      addEvent({ type: 'error', message: e.message, timestamp: new Date().toISOString() })
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  const handleRespond = async () => {
+    if (!responseText.trim()) return
+    setResponding(true)
+    try {
+      await api.respondToTask(id, responseText)
+      addEvent({ type: 'thinking', message: `You: ${responseText}`, timestamp: new Date().toISOString() })
+      setResponseText('')
+      setTask(prev => prev ? { ...prev, session_status: 'active' } : prev)
+    } catch (e) {
+      addEvent({ type: 'error', message: e.message, timestamp: new Date().toISOString() })
+    } finally {
+      setResponding(false)
     }
   }
 
@@ -229,6 +259,14 @@ export default function TaskDetail() {
           {task.description && <p className="text-sm text-gray-500 mt-0.5">{task.description}</p>}
         </div>
         <div className="flex items-center gap-3">
+          {/* Resume button for completed/failed tasks with session */}
+          {['completed', 'failed'].includes(task.status) && task.session_id && (
+            <button onClick={handleResume} disabled={starting}
+              className="px-4 py-2.5 bg-gradient-to-r from-violet-600 to-violet-500 text-white rounded-xl font-medium text-sm shadow-lg transition-all disabled:opacity-50 flex items-center gap-2">
+              {starting ? <span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></span> : <span>↻</span>}
+              Resume Session
+            </button>
+          )}
           {task.status === 'pending' && (
             <div className="relative">
               <div className="flex">
@@ -377,12 +415,28 @@ export default function TaskDetail() {
                 ))}
 
                 {/* Active spinner */}
-                {task.status === 'in_progress' && (
+                {task.status === 'in_progress' && task.session_status !== 'waiting_input' && (
                   <div className="flex gap-3 py-3">
                     <div className="flex flex-col items-center">
                       <div className="w-5 h-5 border-2 border-violet-500/30 border-t-violet-500 rounded-full animate-spin"></div>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">Processing...</p>
+                  </div>
+                )}
+
+                {/* Input request — Claude needs a response */}
+                {task.session_status === 'waiting_input' && (
+                  <div className="mt-4 p-4 bg-amber-500/5 border border-amber-500/20 rounded-xl">
+                    <p className="text-xs text-amber-400 font-medium mb-2">Claude is waiting for your response</p>
+                    <div className="flex gap-2">
+                      <input value={responseText} onChange={e => setResponseText(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleRespond()}
+                        placeholder="Type your response..." className="flex-1 input-dark text-sm" />
+                      <button onClick={handleRespond} disabled={responding || !responseText.trim()}
+                        className="px-4 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-sm hover:bg-amber-500/20 disabled:opacity-50">
+                        {responding ? '...' : 'Send'}
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -422,6 +476,17 @@ export default function TaskDetail() {
                 </div>
               )}
             </div>
+            {task.session_id && (
+              <div className="flex justify-between">
+                <span className="text-gray-500">Session</span>
+                <span className={`${
+                  task.session_status === 'active' ? 'text-violet-400' :
+                  task.session_status === 'waiting_input' ? 'text-amber-400' :
+                  task.session_status === 'paused' ? 'text-gray-400' :
+                  'text-gray-600'
+                }`}>{task.session_status}</span>
+              </div>
+            )}
             {task.pr_url && (
               <a href={task.pr_url} target="_blank" rel="noopener noreferrer" className="btn-glow text-xs w-full text-center block">View Pull Request →</a>
             )}

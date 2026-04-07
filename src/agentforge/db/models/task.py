@@ -55,5 +55,10 @@ class Task(TimestampMixin, Base):
     total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Claude Code session persistence
+    session_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    session_status: Mapped[str | None] = mapped_column(String(50), nullable=True, default="none")
+    # session_status: none | active | waiting_input | paused | closed
+
     project: Mapped["Project"] = relationship(back_populates="tasks")
     executions: Mapped[list["Execution"]] = relationship(back_populates="task", lazy="selectin")

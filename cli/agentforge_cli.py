@@ -264,6 +264,10 @@ def cmd_connect(args):
     asyncio.run(_connect_worker(ws_url, token))
 
 
+# Active user responses waiting to be consumed by sessions
+_user_responses: dict[str, str] = {}
+
+
 async def _connect_worker(ws_url: str, token: str):
     try:
         import websockets
@@ -355,9 +359,21 @@ async def _handle_task_message(data: dict, ws=None):
         description = data.get("description", "")
         project_id = data.get("project_id", "")
         mode = data.get("mode", "terminal")
+        resume_session = data.get("resume_session")
         print(f"  \033[36m→\033[0m Task assigned: \033[1m{title}\033[0m ({task_id[:8]}...)")
-        print(f"    Mode: {mode} | Description: {description[:80]}")
-        await _execute_task(ws, task_id, title, description, project_id, mode)
+        if resume_session:
+            print(f"    Resuming session: {resume_session[:12]}...")
+        else:
+            print(f"    Mode: {mode} | Description: {description[:80]}")
+        await _execute_task(ws, task_id, title, description, project_id, mode, resume_session)
+
+    elif msg_type == "user_response":
+        # User responded from dashboard — forward to active session
+        task_id = data.get("task_id", "")
+        message = data.get("message", "")
+        print(f"  \033[36m←\033[0m User response for {task_id[:8]}: {message[:80]}")
+        # Store for the active session to pick up
+        _user_responses[task_id] = message
 
     elif msg_type == "scan_request":
         repo_path = data.get("local_path", "")
@@ -397,7 +413,7 @@ async def _handle_task_message(data: dict, ws=None):
         pass
 
 
-async def _execute_task(ws, task_id: str, title: str, description: str, project_id: str, mode: str = "terminal"):
+async def _execute_task(ws, task_id: str, title: str, description: str, project_id: str, mode: str = "terminal", resume_session: str | None = None):
     """Ejecuta una tarea usando CodeRunner o API fallback."""
     api_url = get_api_url()
 
@@ -537,6 +553,7 @@ Start now."""
             cwd=repo_path,
             context=rag_context.get("context_text", "") if rag_context else "",
             on_event=emit,
+            resume_session=resume_session,
         )
 
         if result.success:
@@ -556,6 +573,7 @@ Start now."""
                     "success": True,
                     "summary": summary,
                     "files_modified": result.files_modified,
+                    "session_id": result.session_id,
                 }))
             print(f"  \033[32m✓\033[0m Task completed: {title}\n")
         else:

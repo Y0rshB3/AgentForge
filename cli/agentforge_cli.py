@@ -430,6 +430,13 @@ async def _execute_task(ws, task_id: str, title: str, description: str, project_
 
         await emit("context_loaded", message=f"Working in: {repo_path}")
 
+        # RAG: search for relevant code context
+        rag_context = await _search_rag_context(project_id, title, description, api_url)
+        if rag_context:
+            await emit("context_loaded", message=f"RAG found {rag_context['file_count']} relevant files")
+        else:
+            await emit("context_loaded", message="No RAG index available, Claude Code will explore the repo")
+
         # Load project agents from API
         agents_config = await _load_project_agents(project_id, api_url)
         leader_agent = None
@@ -518,6 +525,7 @@ Start now."""
         result = await runner.execute(
             prompt=prompt,
             cwd=repo_path,
+            context=rag_context.get("context_text", "") if rag_context else "",
             on_event=emit,
         )
 
@@ -561,6 +569,27 @@ Start now."""
                 "error": str(e),
             }))
         print(f"  \033[31m✗\033[0m Task failed: {e}\n")
+
+
+async def _search_rag_context(project_id: str, title: str, description: str, api_url: str) -> dict | None:
+    """Busca contexto relevante en el índice RAG del proyecto."""
+    try:
+        import urllib.request
+
+        query = f"{title} {description}"
+        encoded_q = urllib.parse.quote(query[:200])
+        req = urllib.request.Request(
+            f"{api_url}/api/v1/search/rag?q={encoded_q}&project_id={project_id}&n_results=8",
+            headers=api_headers(),
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read())
+
+        if data.get("file_count", 0) > 0:
+            return data
+    except Exception as e:
+        print(f"    \033[33m⚠\033[0m RAG search failed: {e}")
+    return None
 
 
 async def _load_project_agents(project_id: str, api_url: str) -> dict | None:

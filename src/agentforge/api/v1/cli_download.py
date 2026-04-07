@@ -38,6 +38,7 @@ mkdir -p "$INSTALL_DIR"
 
 echo "  Downloading CLI..."
 curl -sL "$CLI_URL" -o "$INSTALL_DIR/agentforge"
+curl -sL "$API_BASE/api/v1/cli/download-runners" -o "$INSTALL_DIR/code_runners.py"
 chmod +x "$INSTALL_DIR/agentforge"
 
 # Add to PATH
@@ -94,6 +95,21 @@ echo ""
 """
 
 
+@router.get("/runners")
+async def list_runners():
+    """Lista runners de código disponibles (detectados en workers conectados)."""
+    return {
+        "supported": ["claude", "opencode", "codex", "custom"],
+        "configured": "claude",
+        "description": {
+            "claude": "Claude Code — Anthropic's coding CLI (default)",
+            "opencode": "OpenCode — Open-source coding assistant",
+            "codex": "Codex — OpenAI's coding CLI",
+            "custom": "Custom — Any CLI command",
+        },
+    }
+
+
 @router.get("/download")
 async def download_cli():
     """Descarga el CLI como archivo Python ejecutable."""
@@ -105,6 +121,19 @@ async def download_cli():
             headers={"Content-Disposition": "attachment; filename=agentforge"},
         )
     return PlainTextResponse("CLI file not found", status_code=404)
+
+
+@router.get("/download-runners")
+async def download_runners():
+    """Descarga el módulo de code runners."""
+    runners_path = CLI_PATH.parent / "code_runners.py"
+    if runners_path.exists():
+        return FileResponse(
+            runners_path,
+            media_type="text/x-python",
+            filename="code_runners.py",
+        )
+    return PlainTextResponse("Code runners not found", status_code=404)
 
 
 @router.get("/install-script")

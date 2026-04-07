@@ -39,7 +39,7 @@ export const api = {
   getTasks: (params = {}) => request(`/tasks/?${new URLSearchParams(params)}`),
   getTask: (id) => request(`/tasks/${id}`),
   createTask: (data) => post('/tasks/', data),
-  startTask: (id) => post(`/tasks/${id}/start`),
+  startTask: (id, mode = 'terminal') => post(`/tasks/${id}/start`, { mode }),
 
   // Executions
   getExecutions: (taskId) => request(`/executions/by-task/${taskId}`),
@@ -124,6 +124,7 @@ export const api = {
 
   // CLI & Workers
   getCliInfo: () => request('/cli/info'),
+  getRunners: () => request('/cli/runners'),
   getWorkers: () => request('/workers'),
   disconnectWorker: (id) => del(`/workers/${id}`),
 

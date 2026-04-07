@@ -119,13 +119,16 @@ export default function TaskDetail() {
   }
 
   const [starting, setStarting] = useState(false)
+  const [showStartMenu, setShowStartMenu] = useState(false)
 
-  const handleStart = async () => {
+  const handleStart = async (mode = 'terminal') => {
     setStarting(true)
+    setShowStartMenu(false)
     try {
-      await api.startTask(id)
+      await api.startTask(id, mode)
       setTask(prev => prev ? { ...prev, status: 'in_progress' } : prev)
-      addEvent({ type: 'task_started', message: 'Task sent to worker', timestamp: new Date().toISOString() })
+      const modeLabel = mode === 'terminal' ? 'Code Runner (terminal)' : 'API analysis only'
+      addEvent({ type: 'task_started', message: `Task sent to worker — mode: ${modeLabel}`, timestamp: new Date().toISOString() })
     } catch (e) {
       addEvent({ type: 'error', message: e.message, timestamp: new Date().toISOString() })
     } finally {
@@ -166,14 +169,51 @@ export default function TaskDetail() {
         </div>
         <div className="flex items-center gap-3">
           {task.status === 'pending' && (
-            <button onClick={handleStart} disabled={starting}
-              className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl font-medium text-sm shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/30 transition-all disabled:opacity-50 flex items-center gap-2">
-              {starting ? (
-                <><span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></span> Sending...</>
-              ) : (
-                <><span>▶</span> Start</>
+            <div className="relative">
+              <div className="flex">
+                <button onClick={() => handleStart('terminal')} disabled={starting}
+                  className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-l-xl font-medium text-sm shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/30 transition-all disabled:opacity-50 flex items-center gap-2">
+                  {starting ? (
+                    <><span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></span> Sending...</>
+                  ) : (
+                    <><span>▶</span> Start</>
+                  )}
+                </button>
+                <button onClick={() => setShowStartMenu(!showStartMenu)}
+                  className="px-2 py-2.5 bg-emerald-700 text-white rounded-r-xl border-l border-emerald-500/30 hover:bg-emerald-600 transition-all">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+              </div>
+              {showStartMenu && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setShowStartMenu(false)}></div>
+                  <div className="absolute right-0 top-12 z-20 w-64 py-1 bg-[#16161f] border border-white/[0.08] rounded-xl shadow-xl shadow-black/40">
+                    <button onClick={() => handleStart('terminal')}
+                      className="w-full text-left px-4 py-3 hover:bg-white/[0.04] transition-colors">
+                      <div className="flex items-center gap-3">
+                        <span className="text-lg">🖥️</span>
+                        <div>
+                          <p className="text-sm text-white font-medium">Terminal (Code Runner)</p>
+                          <p className="text-[10px] text-gray-500">Claude Code ejecuta en tu repo. Modifica archivos, hace commits.</p>
+                        </div>
+                      </div>
+                    </button>
+                    <button onClick={() => handleStart('api')}
+                      className="w-full text-left px-4 py-3 hover:bg-white/[0.04] transition-colors">
+                      <div className="flex items-center gap-3">
+                        <span className="text-lg">🌐</span>
+                        <div>
+                          <p className="text-sm text-white font-medium">API (Analysis Only)</p>
+                          <p className="text-[10px] text-gray-500">Solo analiza y planifica. No modifica archivos.</p>
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </>
               )}
-            </button>
+            </div>
           )}
           <span className={`badge text-[10px] ${
             task.priority === 'critical' ? 'badge-error' :

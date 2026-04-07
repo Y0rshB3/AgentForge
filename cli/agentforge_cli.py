@@ -346,9 +346,10 @@ async def _handle_task_message(data: dict, ws=None):
         title = data.get("title", "")
         description = data.get("description", "")
         project_id = data.get("project_id", "")
+        mode = data.get("mode", "terminal")
         print(f"  \033[36m→\033[0m Task assigned: \033[1m{title}\033[0m ({task_id[:8]}...)")
-        print(f"    Description: {description[:100]}")
-        await _execute_task(ws, task_id, title, description, project_id)
+        print(f"    Mode: {mode} | Description: {description[:80]}")
+        await _execute_task(ws, task_id, title, description, project_id, mode)
 
     elif msg_type == "scan_request":
         repo_path = data.get("local_path", "")
@@ -388,124 +389,128 @@ async def _handle_task_message(data: dict, ws=None):
         pass
 
 
-async def _execute_task(ws, task_id: str, title: str, description: str, project_id: str):
-    """Ejecuta una tarea usando el pipeline de agentes con LLM."""
-    import urllib.request
-
+async def _execute_task(ws, task_id: str, title: str, description: str, project_id: str, mode: str = "terminal"):
+    """Ejecuta una tarea usando CodeRunner o API fallback."""
     api_url = get_api_url()
 
+    STEP_ICONS = {
+        'task_started': '🚀', 'planning': '📋', 'context_loaded': '📚',
+        'runner_started': '⚡', 'agent_started': '🤖', 'agent_completed': '✅',
+        'agent_failed': '❌', 'thinking': '🧠', 'code_generated': '💻',
+        'output': '📄', 'task_completed': '🎉', 'task_failed': '💥', 'error': '⚠️',
+    }
+
     async def emit(event_type: str, **kwargs):
-        """Envía evento al server para streaming en dashboard."""
         if ws:
             await ws.send(json.dumps({"type": event_type, "task_id": task_id, **kwargs}))
-            await asyncio.sleep(0.1)  # Let WebSocket flush
+            await asyncio.sleep(0.05)
         msg = kwargs.get('message', kwargs.get('summary', kwargs.get('error', '')))
         icon = STEP_ICONS.get(event_type, '📌')
         print(f"    {icon} {event_type}: {msg}")
 
-    STEP_ICONS = {
-        'task_started': '🚀', 'planning': '📋', 'context_loaded': '📚',
-        'agent_started': '🤖', 'agent_completed': '✅', 'agent_failed': '❌',
-        'thinking': '🧠', 'task_completed': '🎉', 'task_failed': '💥',
-    }
-
     try:
-        # Step 1: Task started
-        await emit("task_started", message=f"Starting: {title}")
+        await emit("task_started", message=f"Starting: {title} (mode: {mode})")
 
-        # Step 2: Load RAG context
-        await emit("context_loaded", message="Loading project context from RAG index...")
+        # API mode: analysis only, no code changes
+        if mode == "api":
+            await _execute_task_api_fallback(ws, task_id, title, description, api_url, emit)
+            return
 
-        # Step 3: Planning — ask LLM to plan subtasks
-        await emit("planning", message="AI is analyzing the task and planning subtasks...")
+        # Terminal mode: use CodeRunner
+        from code_runners import get_runner
 
-        plan_prompt = json.dumps({
-            "model": "anthropic/claude-opus-4-6",
-            "messages": [{"role": "user", "content": f"""You are the Leader agent of a multi-agent development system.
+        runner_type = os.environ.get("CODE_RUNNER", "claude")
 
-Task: {title}
-Description: {description}
+        # Find repo path
+        repo_path = await _find_repo_path(project_id, api_url)
+        if not repo_path:
+            await emit("error", message="No local repo found for this project. Use 'agentforge attach' first.")
+            await _execute_task_api_fallback(ws, task_id, title, description, api_url, emit)
+            return
 
-Analyze this task and create an execution plan. For each step, specify which agent should handle it.
-Available agents: backend, frontend, qa, auditor, devops, documentation, security
+        await emit("context_loaded", message=f"Working in: {repo_path}")
 
-Respond in JSON format:
-{{
-  "plan_summary": "Brief summary of the plan",
-  "steps": [
-    {{"agent": "backend", "title": "Step description", "description": "What to do"}}
-  ]
-}}"""}],
-            "temperature": 0.3,
-            "max_tokens": 2000,
-        }).encode()
+        # Load project agents from API
+        agents_config = await _load_project_agents(project_id, api_url)
+        leader_agent = None
+        if agents_config:
+            agent_names = list(agents_config.keys())
+            leader_agent = next((k for k, v in agents_config.items() if v.get("_role") == "leader"), None)
+            await emit("planning", message=f"Agents loaded: {', '.join(agent_names)}" + (f" | Leader: {leader_agent}" if leader_agent else ""))
+        else:
+            await emit("planning", message="No custom agents configured. Using default Claude Code agent.")
 
-        req = urllib.request.Request(
-            f"{api_url}/api/v1/ai/chat",
-            data=json.dumps({"code": "", "instruction": f"Plan this task: {title}\n{description}", "language": "text", "file_path": ""}).encode(),
-            headers={**api_headers(), "Content-Type": "application/json"},
-            method="POST",
+        # Clean agent configs (remove internal fields)
+        clean_agents = {}
+        for name, cfg in (agents_config or {}).items():
+            clean_agents[name] = {
+                "description": cfg.get("description", ""),
+                "prompt": cfg.get("prompt", ""),
+            }
+
+        # Create runner with agents
+        runner = get_runner(
+            runner_type,
+            agents=clean_agents if clean_agents else None,
+            active_agent=leader_agent,
         )
 
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                plan_data = json.loads(resp.read())
-                plan_response = plan_data.get("response", "")
-        except Exception as e:
-            plan_response = f"Plan: Execute task '{title}' with backend agent"
-            print(f"    \033[33m⚠\033[0m Planning via API failed ({e}), using default plan")
+        if not runner.detect():
+            await emit("error", message=f"Code runner '{runner_type}' not installed. Falling back to API-only mode.")
+            await _execute_task_api_fallback(ws, task_id, title, description, api_url, emit)
+            return
 
-        await emit("planning", message=f"Plan created: {plan_response[:200]}")
+        version = runner.get_version()
+        await emit("runner_started", message=f"Using {runner.name} ({version})" + (f" | Agent: {leader_agent}" if leader_agent else ""))
 
-        # Step 4: Execute with agents
-        agents_to_run = ["backend"]  # Default
-        try:
-            if "{" in plan_response:
-                plan_json = json.loads(plan_response[plan_response.index("{"):plan_response.rindex("}") + 1])
-                if "steps" in plan_json:
-                    agents_to_run = [s.get("agent", "backend") for s in plan_json["steps"]]
-                    await emit("planning", message=f"Planned {len(agents_to_run)} steps: {', '.join(agents_to_run)}")
-        except Exception:
-            pass
+        # Build prompt
+        prompt = f"""Task: {title}
 
-        for i, agent in enumerate(agents_to_run):
-            await emit("agent_started", agent=agent, message=f"Agent {agent} working on step {i+1}/{len(agents_to_run)}")
+Description: {description}
 
-            # Call LLM for each agent
-            try:
-                agent_req = urllib.request.Request(
-                    f"{api_url}/api/v1/ai/chat",
-                    data=json.dumps({
-                        "code": "",
-                        "instruction": f"As a {agent} agent, execute: {title}\n{description}\nProvide your analysis and suggested changes.",
-                        "language": "text",
-                        "file_path": "",
-                    }).encode(),
-                    headers={**api_headers(), "Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(agent_req, timeout=120) as resp:
-                    agent_data = json.loads(resp.read())
-                    agent_response = agent_data.get("response", "No response")
+Execute this task in the current repository. Make the necessary code changes,
+create or modify files as needed. If tests exist, run them to verify.
+Commit your changes with a descriptive message when done."""
 
-                await emit("agent_completed", agent=agent, summary=agent_response[:200], tokens=agent_data.get("tokens", 0))
+        # Execute with CodeRunner
+        active = leader_agent or runner.name
+        await emit("agent_started", agent=active, message=f"{active} is working on the task...")
 
-            except Exception as e:
-                await emit("agent_failed", agent=agent, error=str(e))
+        result = await runner.execute(
+            prompt=prompt,
+            cwd=repo_path,
+            on_event=emit,
+        )
 
-        # Step 5: Task completed
-        await emit("task_completed", message="All agents finished. Task completed.")
+        if result.success:
+            summary_parts = []
+            if result.files_modified:
+                summary_parts.append(f"Modified: {', '.join(result.files_modified[:5])}")
+            if result.tokens_used:
+                summary_parts.append(f"Tokens: {result.tokens_used}")
+            summary = " | ".join(summary_parts) if summary_parts else "Task completed"
 
-        # Report result to server
-        if ws:
-            await ws.send(json.dumps({
-                "type": "task_result",
-                "task_id": task_id,
-                "success": True,
-                "summary": f"Executed with agents: {', '.join(agents_to_run)}",
-            }))
+            await emit("task_completed", message=summary)
 
-        print(f"  \033[32m✓\033[0m Task completed: {title}\n")
+            if ws:
+                await ws.send(json.dumps({
+                    "type": "task_result",
+                    "task_id": task_id,
+                    "success": True,
+                    "summary": summary,
+                    "files_modified": result.files_modified,
+                }))
+            print(f"  \033[32m✓\033[0m Task completed: {title}\n")
+        else:
+            await emit("task_failed", error=result.error or "Unknown error")
+            if ws:
+                await ws.send(json.dumps({
+                    "type": "task_result",
+                    "task_id": task_id,
+                    "success": False,
+                    "error": result.error,
+                }))
+            print(f"  \033[31m✗\033[0m Task failed: {result.error}\n")
 
     except Exception as e:
         await emit("task_failed", error=str(e))
@@ -517,6 +522,139 @@ Respond in JSON format:
                 "error": str(e),
             }))
         print(f"  \033[31m✗\033[0m Task failed: {e}\n")
+
+
+async def _load_project_agents(project_id: str, api_url: str) -> dict | None:
+    """Carga los agentes del proyecto y los convierte en formato Claude Code --agents."""
+    try:
+        import urllib.request
+
+        # Get project agents
+        req = urllib.request.Request(
+            f"{api_url}/api/v1/projects/{project_id}/agents/",
+            headers=api_headers(),
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            project_agents = json.loads(resp.read())
+
+        if not project_agents:
+            return None
+
+        # Get agent definitions for custom prompts
+        try:
+            req2 = urllib.request.Request(
+                f"{api_url}/api/v1/agent-definitions/",
+                headers=api_headers(),
+            )
+            with urllib.request.urlopen(req2, timeout=10) as resp:
+                definitions = json.loads(resp.read())
+            defs_by_name = {d["name"]: d for d in definitions}
+        except Exception:
+            defs_by_name = {}
+
+        # Default system prompts for built-in agents
+        DEFAULT_PROMPTS = {
+            "leader": "You are the Leader agent. You orchestrate the development pipeline: analyze the task, plan subtasks, and coordinate other agents. You decide which agents to involve and in what order.",
+            "backend": "You are the Backend agent. You specialize in server-side code: APIs, database models, services, middleware, authentication, and business logic.",
+            "frontend": "You are the Frontend agent. You specialize in UI: React/Vue components, pages, styling, state management, and client-side logic.",
+            "qa": "You are the QA agent. You write and run tests: unit tests, integration tests, E2E tests with Playwright. You verify code quality and catch bugs.",
+            "auditor": "You are the Auditor agent. You review code for security vulnerabilities, best practices, performance issues, and code quality. You are the quality gate before any PR.",
+            "devops": "You are the DevOps agent. You handle Docker, CI/CD pipelines, deployment configs, infrastructure, and operational reliability.",
+            "security": "You are the Security agent. You scan for OWASP vulnerabilities, secrets in code, dependency issues, and security best practices.",
+            "documentation": "You are the Documentation agent. You write READMEs, API docs, ADRs, code comments, and usage guides.",
+        }
+
+        agents = {}
+        for pa in project_agents:
+            if not pa.get("is_active", True):
+                continue
+
+            agent_type = pa["agent_type"]
+            role = pa.get("role", "sub_agent")
+
+            # Try custom definition first, then custom_prompt, then default
+            definition = defs_by_name.get(agent_type, {})
+            prompt = (
+                pa.get("custom_prompt")
+                or definition.get("system_prompt")
+                or DEFAULT_PROMPTS.get(agent_type, f"You are the {agent_type} agent.")
+            )
+
+            description = definition.get("description", f"{agent_type.title()} agent")
+
+            # Add skills if available
+            skills = definition.get("skills", [])
+            if skills:
+                skills_text = "\n".join([f"- {s['name']}: {s.get('description', '')}" for s in skills])
+                prompt += f"\n\nYour skills:\n{skills_text}"
+
+            agents[agent_type] = {
+                "description": description,
+                "prompt": prompt,
+                "_role": role,  # internal, removed before passing to CLI
+            }
+
+        return agents if agents else None
+
+    except Exception as e:
+        print(f"    \033[33m⚠\033[0m Failed to load agents: {e}")
+        return None
+
+
+async def _find_repo_path(project_id: str, api_url: str) -> str | None:
+    """Busca el local_path del primer repo del proyecto."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            f"{api_url}/api/v1/repositories/by-project/{project_id}",
+            headers=api_headers(),
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            repos = json.loads(resp.read())
+        for r in repos:
+            if r.get("local_path") and os.path.exists(r["local_path"]):
+                return r["local_path"]
+    except Exception:
+        pass
+    return None
+
+
+async def _execute_task_api_fallback(ws, task_id, title, description, api_url, emit):
+    """Fallback: ejecuta via API /ai/chat cuando no hay code runner."""
+    import urllib.request
+
+    await emit("planning", message="Using API-only mode (no code runner). Analysis only, no code changes.")
+
+    try:
+        req = urllib.request.Request(
+            f"{api_url}/api/v1/ai/chat",
+            data=json.dumps({
+                "code": "",
+                "instruction": f"Analyze and provide implementation plan for: {title}\n{description}",
+                "language": "text",
+                "file_path": "",
+            }).encode(),
+            headers={**api_headers(), "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read())
+            response = data.get("response", "No response")
+
+        await emit("agent_completed", agent="api", summary=response[:300])
+        await emit("task_completed", message="Analysis complete (no code changes - install a code runner for full execution)")
+
+        if ws:
+            await ws.send(json.dumps({
+                "type": "task_result",
+                "task_id": task_id,
+                "success": True,
+                "summary": f"Analysis: {response[:200]}",
+            }))
+    except Exception as e:
+        await emit("task_failed", error=str(e))
+        if ws:
+            await ws.send(json.dumps({"type": "task_result", "task_id": task_id, "success": False, "error": str(e)}))
 
 
 def _scan_local(path: str) -> int:

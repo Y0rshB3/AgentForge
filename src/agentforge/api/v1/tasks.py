@@ -91,10 +91,20 @@ async def get_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
     return task
 
 
+class StartTaskRequest(BaseModel):
+    mode: str = "terminal"  # "terminal" (code runner) or "api" (analysis only)
+
+
 @router.post("/{task_id}/start")
-async def start_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
+async def start_task(
+    task_id: UUID,
+    payload: StartTaskRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+):
     """Envía la tarea al worker inmediatamente."""
     from agentforge.api.v1.worker_ws import get_connected_workers, send_to_worker
+
+    mode = payload.mode if payload else "terminal"
 
     result = await db.execute(select(Task).where(Task.id == task_id))
     task = result.scalar_one_or_none()
@@ -105,17 +115,16 @@ async def start_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
     if not workers:
         raise HTTPException(status_code=400, detail="No worker connected. Run 'agentforge connect' first.")
 
-    # Marcar como in_progress
     task.status = TaskStatus.IN_PROGRESS
     await db.commit()
 
-    # Enviar al worker
     sent = await send_to_worker({
         "type": "task_assigned",
         "task_id": str(task.id),
         "title": task.title,
         "description": task.description or "",
         "project_id": str(task.project_id),
+        "mode": mode,
     })
 
     if not sent:
@@ -123,4 +132,5 @@ async def start_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
         await db.commit()
         raise HTTPException(status_code=503, detail="Failed to send task to worker. Try again.")
 
-    return {"message": "Task sent to worker", "task_id": str(task.id)}
+    mode_label = "Code Runner (terminal)" if mode == "terminal" else "API analysis"
+    return {"message": f"Task sent to worker — {mode_label}", "task_id": str(task.id)}

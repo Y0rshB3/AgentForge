@@ -63,6 +63,8 @@ async def add_member(team_id: UUID, payload: TeamMemberAdd, db: AsyncSession = D
     team = result.scalar_one_or_none()
     if not team:
         raise HTTPException(404, "Team not found")
+    if team.owner_id != user.sub:
+        raise HTTPException(403, "Only team owner can add members")
     member = TeamMember(team_id=team_id, user_id=payload.user_id, role=payload.role)
     db.add(member)
     await db.commit()
@@ -73,6 +75,13 @@ async def add_member(team_id: UUID, payload: TeamMemberAdd, db: AsyncSession = D
 async def remove_member(team_id: UUID, user_id: UUID, db: AsyncSession = Depends(get_db),
     user: TokenPayload = Depends(require_auth),
 ):
+    # Verify ownership
+    team_result = await db.execute(select(Team).where(Team.id == team_id))
+    team = team_result.scalar_one_or_none()
+    if not team:
+        raise HTTPException(404, "Team not found")
+    if team.owner_id != user.sub:
+        raise HTTPException(403, "Only team owner can remove members")
     result = await db.execute(
         select(TeamMember).where(TeamMember.team_id == team_id, TeamMember.user_id == user_id)
     )

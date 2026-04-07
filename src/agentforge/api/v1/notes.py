@@ -64,7 +64,7 @@ async def list_notes(project_id: UUID | None = None, db: AsyncSession = Depends(
 async def get_note(note_id: UUID, db: AsyncSession = Depends(get_db),
     user: TokenPayload = Depends(require_auth),
 ):
-    result = await db.execute(select(Note).where(Note.id == note_id))
+    result = await db.execute(select(Note).where(Note.id == note_id, Note.user_id == user.sub))
     note = result.scalar_one_or_none()
     if not note:
         raise HTTPException(404, "Note not found")
@@ -75,7 +75,7 @@ async def get_note(note_id: UUID, db: AsyncSession = Depends(get_db),
 async def update_note(note_id: UUID, payload: NoteUpdate, db: AsyncSession = Depends(get_db),
     user: TokenPayload = Depends(require_auth),
 ):
-    result = await db.execute(select(Note).where(Note.id == note_id))
+    result = await db.execute(select(Note).where(Note.id == note_id, Note.user_id == user.sub))
     note = result.scalar_one_or_none()
     if not note:
         raise HTTPException(404, "Note not found")
@@ -94,7 +94,7 @@ async def update_note(note_id: UUID, payload: NoteUpdate, db: AsyncSession = Dep
 async def delete_note(note_id: UUID, db: AsyncSession = Depends(get_db),
     user: TokenPayload = Depends(require_auth),
 ):
-    result = await db.execute(select(Note).where(Note.id == note_id))
+    result = await db.execute(select(Note).where(Note.id == note_id, Note.user_id == user.sub))
     note = result.scalar_one_or_none()
     if not note:
         raise HTTPException(404, "Note not found")

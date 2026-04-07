@@ -64,7 +64,7 @@ async def list_todos(project_id: UUID | None = None, completed: bool | None = No
 async def update_todo(todo_id: UUID, payload: TodoUpdate, db: AsyncSession = Depends(get_db),
     user: TokenPayload = Depends(require_auth),
 ):
-    result = await db.execute(select(Todo).where(Todo.id == todo_id))
+    result = await db.execute(select(Todo).where(Todo.id == todo_id, Todo.user_id == user.sub))
     todo = result.scalar_one_or_none()
     if not todo:
         raise HTTPException(404, "Todo not found")
@@ -83,7 +83,7 @@ async def update_todo(todo_id: UUID, payload: TodoUpdate, db: AsyncSession = Dep
 async def delete_todo(todo_id: UUID, db: AsyncSession = Depends(get_db),
     user: TokenPayload = Depends(require_auth),
 ):
-    result = await db.execute(select(Todo).where(Todo.id == todo_id))
+    result = await db.execute(select(Todo).where(Todo.id == todo_id, Todo.user_id == user.sub))
     todo = result.scalar_one_or_none()
     if not todo:
         raise HTTPException(404, "Todo not found")

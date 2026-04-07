@@ -74,7 +74,9 @@ async def delete_key(key_id: UUID, db: AsyncSession = Depends(get_db), user: Tok
 @router.post("/{key_id}/test")
 async def test_key(key_id: UUID, db: AsyncSession = Depends(get_db), user: TokenPayload = Depends(require_auth)):
     """Prueba que una API key funcione haciendo una llamada mínima."""
-    result = await db.execute(select(UserApiKey).where(UserApiKey.id == key_id))
+    result = await db.execute(
+        select(UserApiKey).where(UserApiKey.id == key_id, UserApiKey.user_id == user.sub)
+    )
     key = result.scalar_one_or_none()
     if not key:
         raise HTTPException(404, "Key not found")

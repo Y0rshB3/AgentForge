@@ -204,12 +204,12 @@ export default function Header({ user }) {
         </div>
 
         <div className="h-6 w-px bg-white/[0.06]"></div>
-        <div className="flex items-center gap-2">
+        <button onClick={() => navigate('/profile')} className="flex items-center gap-2 hover:opacity-80 transition-opacity">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center text-white text-xs font-bold shadow-sm shadow-violet-500/20">
             {user?.role?.[0]?.toUpperCase() || 'U'}
           </div>
           <span className="text-xs text-gray-500 capitalize">{user?.role || 'user'}</span>
-        </div>
+        </button>
       </div>
 
       {/* Search Modal */}

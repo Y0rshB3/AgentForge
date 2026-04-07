@@ -50,6 +50,11 @@
     background: rgba(139, 92, 246, 0.15);
     color: #a78bfa;
   }
+  @keyframes slide-up {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .animate-slide-up { animation: slide-up 0.3s ease-out; }
   .btn-glow {
     @apply px-5 py-3 bg-gradient-to-r from-violet-600 to-violet-500 text-white rounded-xl font-medium text-sm
            shadow-lg shadow-violet-500/20 hover:shadow-violet-500/30 hover:from-violet-500 hover:to-violet-400 transition-all duration-200;

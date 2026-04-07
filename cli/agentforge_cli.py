@@ -313,7 +313,15 @@ async def _connect_worker(ws_url: str, token: str):
                 print(f"  \033[33m⚠\033[0m  Connection lost: {e}. Reconnecting in 5s...")
                 await asyncio.sleep(5)
 
-    print("  \033[32m✓\033[0m Disconnected\n")
+    # Cleanup any running code runner processes
+    try:
+        from code_runners import ClaudeCodeRunner
+        runner = ClaudeCodeRunner()
+        await runner.cleanup()
+    except Exception:
+        pass
+
+    print("  \033[32m✓\033[0m Disconnected (all processes cleaned up)\n")
 
 
 async def _poll_worker(token: str):

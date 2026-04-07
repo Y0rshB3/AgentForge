@@ -128,6 +128,11 @@ export const api = {
   getWorkers: () => request('/workers'),
   disconnectWorker: (id) => del(`/workers/${id}`),
 
+  // Profile
+  getProfile: () => request('/auth/me'),
+  updateProfile: (data) => put('/auth/me', data),
+  changePassword: (data) => post('/auth/me/password', data),
+
   // Health
   health: () => request('/health'),
   healthChecks: () => request('/health/checks'),

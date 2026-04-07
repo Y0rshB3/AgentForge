@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
+import { pushToast } from '../components/ToastNotifications'
 
 const STEP_ICONS = {
   task_started: '🚀',
@@ -99,6 +100,12 @@ export default function TaskDetail() {
         try {
           const data = JSON.parse(msg.data)
           addEvent({ ...data, timestamp: new Date().toISOString() })
+
+          // Push toast for key events
+          if (['agent_started', 'agent_completed', 'agent_failed', 'task_completed', 'task_failed', 'error'].includes(data.type)) {
+            const msg = data.message || data.summary || data.error || data.type
+            pushToast(data.type, data.agent ? `${data.agent}: ${msg}` : msg)
+          }
 
           // Update task status based on events
           if (data.type === 'task_completed') {

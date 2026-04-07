@@ -21,6 +21,8 @@ import NotFound from './pages/NotFound'
 import TaskDetail from './pages/TaskDetail'
 import CliSetup from './pages/CliSetup'
 import CliAuthorize from './pages/CliAuthorize'
+import Profile from './pages/Profile'
+import ToastNotifications from './components/ToastNotifications'
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -55,12 +57,14 @@ export default function App() {
             <Route path="/projects/:id" element={<ProjectDetail />} />
             <Route path="/cli" element={<CliSetup />} />
             <Route path="/cli/authorize" element={<CliAuthorize />} />
+            <Route path="/profile" element={<Profile />} />
             <Route path="/admin/models" element={<AdminModels />} />
             <Route path="/admin/users" element={<AdminUsers />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
       </div>
+      <ToastNotifications />
     </div>
   )
 }

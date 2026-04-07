@@ -117,6 +117,8 @@ class ClaudeCodeRunner(BaseCodeRunner):
         if on_event:
             await on_event("runner_started", message=f"Launching Claude Code in {os.path.basename(cwd)}...")
 
+        self._process = None  # Track for cleanup
+
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -124,6 +126,7 @@ class ClaudeCodeRunner(BaseCodeRunner):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+            self._process = process
 
             # Stream JSON lines from stdout
             async for line in process.stdout:
@@ -159,6 +162,16 @@ class ClaudeCodeRunner(BaseCodeRunner):
                 await on_event("error", message=str(e))
 
         return result
+
+    async def cleanup(self):
+        """Kill any running Claude Code process."""
+        if self._process and self._process.returncode is None:
+            self._process.terminate()
+            try:
+                await asyncio.wait_for(self._process.wait(), timeout=5)
+            except (TimeoutError, asyncio.TimeoutError):
+                self._process.kill()
+            self._process = None
 
     def _detect_agent_switch(self, text: str) -> tuple[str | None, str | None, bool]:
         """Detecta cambios de agente en el output: ## [agent_name] - description."""

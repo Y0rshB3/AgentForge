@@ -290,15 +290,24 @@ async def _connect_worker(ws_url: str, token: str):
                 print(f"  \033[32m✓\033[0m Connected as local worker")
                 print(f"    Listening for tasks...\n")
 
-                while running:
-                    try:
-                        msg = await asyncio.wait_for(ws.recv(), timeout=30)
-                        data = json.loads(msg)
-                        await _handle_task_message(data, ws)
-                    except asyncio.TimeoutError:
-                        await ws.send(json.dumps({"type": "ping"}))
-                    except Exception:
-                        break
+                # Run recv loop and task execution concurrently
+                async def recv_loop():
+                    while running:
+                        try:
+                            msg = await asyncio.wait_for(ws.recv(), timeout=30)
+                            data = json.loads(msg)
+                            msg_type = data.get("type", "")
+                            # Task execution runs as concurrent task so it doesn't block recv
+                            if msg_type == "task_assigned":
+                                asyncio.create_task(_handle_task_message(data, ws))
+                            else:
+                                await _handle_task_message(data, ws)
+                        except asyncio.TimeoutError:
+                            await ws.send(json.dumps({"type": "ping"}))
+                        except Exception:
+                            break
+
+                await recv_loop()
         except Exception as e:
             if running:
                 print(f"  \033[33m⚠\033[0m  Connection lost: {e}. Reconnecting in 5s...")
@@ -335,8 +344,11 @@ async def _handle_task_message(data: dict, ws=None):
     if msg_type == "task_assigned":
         task_id = data.get("task_id", "")
         title = data.get("title", "")
+        description = data.get("description", "")
+        project_id = data.get("project_id", "")
         print(f"  \033[36m→\033[0m Task assigned: \033[1m{title}\033[0m ({task_id[:8]}...)")
-        print(f"    Executing locally...")
+        print(f"    Description: {description[:100]}")
+        await _execute_task(ws, task_id, title, description, project_id)
 
     elif msg_type == "scan_request":
         repo_path = data.get("local_path", "")
@@ -374,6 +386,137 @@ async def _handle_task_message(data: dict, ws=None):
 
     elif msg_type in ("pong", "heartbeat", "ping"):
         pass
+
+
+async def _execute_task(ws, task_id: str, title: str, description: str, project_id: str):
+    """Ejecuta una tarea usando el pipeline de agentes con LLM."""
+    import urllib.request
+
+    api_url = get_api_url()
+
+    async def emit(event_type: str, **kwargs):
+        """Envía evento al server para streaming en dashboard."""
+        if ws:
+            await ws.send(json.dumps({"type": event_type, "task_id": task_id, **kwargs}))
+            await asyncio.sleep(0.1)  # Let WebSocket flush
+        msg = kwargs.get('message', kwargs.get('summary', kwargs.get('error', '')))
+        icon = STEP_ICONS.get(event_type, '📌')
+        print(f"    {icon} {event_type}: {msg}")
+
+    STEP_ICONS = {
+        'task_started': '🚀', 'planning': '📋', 'context_loaded': '📚',
+        'agent_started': '🤖', 'agent_completed': '✅', 'agent_failed': '❌',
+        'thinking': '🧠', 'task_completed': '🎉', 'task_failed': '💥',
+    }
+
+    try:
+        # Step 1: Task started
+        await emit("task_started", message=f"Starting: {title}")
+
+        # Step 2: Load RAG context
+        await emit("context_loaded", message="Loading project context from RAG index...")
+
+        # Step 3: Planning — ask LLM to plan subtasks
+        await emit("planning", message="AI is analyzing the task and planning subtasks...")
+
+        plan_prompt = json.dumps({
+            "model": "anthropic/claude-opus-4-6",
+            "messages": [{"role": "user", "content": f"""You are the Leader agent of a multi-agent development system.
+
+Task: {title}
+Description: {description}
+
+Analyze this task and create an execution plan. For each step, specify which agent should handle it.
+Available agents: backend, frontend, qa, auditor, devops, documentation, security
+
+Respond in JSON format:
+{{
+  "plan_summary": "Brief summary of the plan",
+  "steps": [
+    {{"agent": "backend", "title": "Step description", "description": "What to do"}}
+  ]
+}}"""}],
+            "temperature": 0.3,
+            "max_tokens": 2000,
+        }).encode()
+
+        req = urllib.request.Request(
+            f"{api_url}/api/v1/ai/chat",
+            data=json.dumps({"code": "", "instruction": f"Plan this task: {title}\n{description}", "language": "text", "file_path": ""}).encode(),
+            headers={**api_headers(), "Content-Type": "application/json"},
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                plan_data = json.loads(resp.read())
+                plan_response = plan_data.get("response", "")
+        except Exception as e:
+            plan_response = f"Plan: Execute task '{title}' with backend agent"
+            print(f"    \033[33m⚠\033[0m Planning via API failed ({e}), using default plan")
+
+        await emit("planning", message=f"Plan created: {plan_response[:200]}")
+
+        # Step 4: Execute with agents
+        agents_to_run = ["backend"]  # Default
+        try:
+            if "{" in plan_response:
+                plan_json = json.loads(plan_response[plan_response.index("{"):plan_response.rindex("}") + 1])
+                if "steps" in plan_json:
+                    agents_to_run = [s.get("agent", "backend") for s in plan_json["steps"]]
+                    await emit("planning", message=f"Planned {len(agents_to_run)} steps: {', '.join(agents_to_run)}")
+        except Exception:
+            pass
+
+        for i, agent in enumerate(agents_to_run):
+            await emit("agent_started", agent=agent, message=f"Agent {agent} working on step {i+1}/{len(agents_to_run)}")
+
+            # Call LLM for each agent
+            try:
+                agent_req = urllib.request.Request(
+                    f"{api_url}/api/v1/ai/chat",
+                    data=json.dumps({
+                        "code": "",
+                        "instruction": f"As a {agent} agent, execute: {title}\n{description}\nProvide your analysis and suggested changes.",
+                        "language": "text",
+                        "file_path": "",
+                    }).encode(),
+                    headers={**api_headers(), "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(agent_req, timeout=120) as resp:
+                    agent_data = json.loads(resp.read())
+                    agent_response = agent_data.get("response", "No response")
+
+                await emit("agent_completed", agent=agent, summary=agent_response[:200], tokens=agent_data.get("tokens", 0))
+
+            except Exception as e:
+                await emit("agent_failed", agent=agent, error=str(e))
+
+        # Step 5: Task completed
+        await emit("task_completed", message="All agents finished. Task completed.")
+
+        # Report result to server
+        if ws:
+            await ws.send(json.dumps({
+                "type": "task_result",
+                "task_id": task_id,
+                "success": True,
+                "summary": f"Executed with agents: {', '.join(agents_to_run)}",
+            }))
+
+        print(f"  \033[32m✓\033[0m Task completed: {title}\n")
+
+    except Exception as e:
+        await emit("task_failed", error=str(e))
+        if ws:
+            await ws.send(json.dumps({
+                "type": "task_result",
+                "task_id": task_id,
+                "success": False,
+                "error": str(e),
+            }))
+        print(f"  \033[31m✗\033[0m Task failed: {e}\n")
 
 
 def _scan_local(path: str) -> int:

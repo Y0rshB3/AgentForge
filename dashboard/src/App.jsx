@@ -18,6 +18,7 @@ import UserKeys from './pages/UserKeys'
 import Teams from './pages/Teams'
 import ProjectDetail from './pages/ProjectDetail'
 import NotFound from './pages/NotFound'
+import TaskDetail from './pages/TaskDetail'
 import CliSetup from './pages/CliSetup'
 import CliAuthorize from './pages/CliAuthorize'
 
@@ -42,6 +43,7 @@ export default function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/tasks" element={<Tasks />} />
+            <Route path="/tasks/:id" element={<TaskDetail />} />
             <Route path="/agents" element={<Agents />} />
             <Route path="/agents/create" element={<CreateAgent />} />
             <Route path="/analytics" element={<Analytics />} />

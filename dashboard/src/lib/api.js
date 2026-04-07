@@ -37,7 +37,12 @@ export const api = {
 
   // Tasks
   getTasks: (params = {}) => request(`/tasks/?${new URLSearchParams(params)}`),
+  getTask: (id) => request(`/tasks/${id}`),
   createTask: (data) => post('/tasks/', data),
+  startTask: (id) => post(`/tasks/${id}/start`),
+
+  // Executions
+  getExecutions: (taskId) => request(`/executions/by-task/${taskId}`),
 
   // Agents
   getAgents: () => request('/agents/'),

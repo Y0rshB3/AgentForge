@@ -1,0 +1,357 @@
+import { useState, useEffect, useRef } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
+import { api } from '../lib/api'
+
+const STEP_ICONS = {
+  task_started: '🚀',
+  planning: '📋',
+  context_loaded: '📚',
+  agent_started: '🤖',
+  agent_completed: '✅',
+  agent_failed: '❌',
+  audit_passed: '🛡️',
+  audit_blocked: '🛑',
+  pr_created: '🔗',
+  task_completed: '🎉',
+  task_failed: '💥',
+  thinking: '🧠',
+  code_generated: '💻',
+  error: '⚠️',
+}
+
+const STATUS_COLORS = {
+  pending: 'text-gray-500',
+  in_progress: 'text-amber-400',
+  review: 'text-violet-400',
+  completed: 'text-emerald-400',
+  failed: 'text-red-400',
+}
+
+export default function TaskDetail() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const [task, setTask] = useState(null)
+  const [executions, setExecutions] = useState([])
+  const [events, setEvents] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [connected, setConnected] = useState(false)
+  const wsRef = useRef(null)
+  const eventsEndRef = useRef(null)
+
+  useEffect(() => {
+    loadTask()
+    connectWebSocket()
+    return () => {
+      if (wsRef.current) wsRef.current.close()
+    }
+  }, [id])
+
+  useEffect(() => {
+    eventsEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [events])
+
+  const loadTask = async () => {
+    setLoading(true)
+    try {
+      const [t, execs] = await Promise.all([
+        api.getTask(id),
+        api.getExecutions(id),
+      ])
+      setTask(t)
+      setExecutions(execs)
+    } catch (e) {
+      console.error('Failed to load task:', e)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const connectWebSocket = () => {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const wsUrl = `${protocol}//${window.location.hostname}:9000/api/v1/ws/tasks/${id}`
+
+    try {
+      const ws = new WebSocket(wsUrl)
+      wsRef.current = ws
+
+      ws.onopen = () => {
+        setConnected(true)
+        addEvent({ type: 'connected', message: 'Connected to live stream', timestamp: new Date().toISOString() })
+      }
+
+      ws.onmessage = (msg) => {
+        try {
+          const data = JSON.parse(msg.data)
+          addEvent({ ...data, timestamp: new Date().toISOString() })
+
+          // Update task status based on events
+          if (data.type === 'task_completed') {
+            setTask(prev => prev ? { ...prev, status: 'completed' } : prev)
+          } else if (data.type === 'task_failed') {
+            setTask(prev => prev ? { ...prev, status: 'failed' } : prev)
+          } else if (data.type === 'agent_started') {
+            setTask(prev => prev ? { ...prev, status: 'in_progress' } : prev)
+          }
+
+          // Refresh executions on agent events
+          if (['agent_completed', 'agent_failed', 'task_completed'].includes(data.type)) {
+            api.getExecutions(id).then(setExecutions).catch(() => {})
+          }
+        } catch {}
+      }
+
+      ws.onclose = () => {
+        setConnected(false)
+        // Reconnect after 3s
+        setTimeout(() => {
+          if (wsRef.current === ws) connectWebSocket()
+        }, 3000)
+      }
+
+      ws.onerror = () => setConnected(false)
+    } catch {
+      setConnected(false)
+    }
+  }
+
+  const addEvent = (event) => {
+    setEvents(prev => [...prev, event])
+  }
+
+  const [starting, setStarting] = useState(false)
+
+  const handleStart = async () => {
+    setStarting(true)
+    try {
+      await api.startTask(id)
+      setTask(prev => prev ? { ...prev, status: 'in_progress' } : prev)
+      addEvent({ type: 'task_started', message: 'Task sent to worker', timestamp: new Date().toISOString() })
+    } catch (e) {
+      addEvent({ type: 'error', message: e.message, timestamp: new Date().toISOString() })
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  if (loading) return (
+    <div className="flex items-center justify-center h-64">
+      <div className="w-6 h-6 border-2 border-violet-500/30 border-t-violet-500 rounded-full animate-spin"></div>
+    </div>
+  )
+
+  if (!task) return (
+    <div className="text-center py-20">
+      <p className="text-gray-500">Task not found</p>
+      <button onClick={() => navigate('/tasks')} className="mt-4 text-sm text-violet-400">Back to Tasks</button>
+    </div>
+  )
+
+  const formatTime = (ts) => {
+    if (!ts) return ''
+    return new Date(ts).toLocaleTimeString()
+  }
+
+  return (
+    <div className="space-y-6 max-w-5xl">
+      {/* Header */}
+      <div className="flex items-center gap-4">
+        <button onClick={() => navigate('/tasks')} className="text-gray-600 hover:text-gray-300">
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <div className="flex-1">
+          <h2 className="text-xl font-bold text-white">{task.title}</h2>
+          {task.description && <p className="text-sm text-gray-500 mt-0.5">{task.description}</p>}
+        </div>
+        <div className="flex items-center gap-3">
+          {task.status === 'pending' && (
+            <button onClick={handleStart} disabled={starting}
+              className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-500 text-white rounded-xl font-medium text-sm shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/30 transition-all disabled:opacity-50 flex items-center gap-2">
+              {starting ? (
+                <><span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></span> Sending...</>
+              ) : (
+                <><span>▶</span> Start</>
+              )}
+            </button>
+          )}
+          <span className={`badge text-[10px] ${
+            task.priority === 'critical' ? 'badge-error' :
+            task.priority === 'high' ? 'badge-warning' :
+            task.priority === 'medium' ? 'badge-info' : 'badge-neutral'
+          }`}>{task.priority}</span>
+          <span className={`badge text-[10px] ${
+            task.status === 'completed' ? 'badge-success' :
+            task.status === 'in_progress' ? 'badge-warning' :
+            task.status === 'failed' ? 'badge-error' : 'badge-neutral'
+          }`}>{task.status}</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-6">
+        {/* Left: Live Timeline */}
+        <div className="col-span-2 space-y-4">
+          {/* Connection status */}
+          <div className="flex items-center gap-2">
+            <div className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-600'}`}></div>
+            <span className="text-xs text-gray-500">{connected ? 'Live streaming' : 'Connecting...'}</span>
+          </div>
+
+          {/* Timeline */}
+          <div className="card p-5 min-h-[400px] max-h-[600px] overflow-y-auto">
+            {events.length === 0 && executions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-64 text-center">
+                <div className="text-4xl mb-3 opacity-20">⏳</div>
+                <p className="text-sm text-gray-500">Waiting for execution to start...</p>
+                <p className="text-xs text-gray-700 mt-1">Make sure a worker is connected: <code className="text-violet-400">agentforge connect</code></p>
+              </div>
+            ) : (
+              <div className="space-y-0">
+                {/* Historical executions */}
+                {executions.map(exec => (
+                  <div key={exec.id} className="flex gap-3 py-3 border-b border-white/[0.03]">
+                    <div className="flex flex-col items-center">
+                      <span className="text-lg">{exec.status === 'completed' ? '✅' : exec.status === 'failed' ? '❌' : '🔄'}</span>
+                      <div className="w-px flex-1 bg-white/[0.06] mt-1"></div>
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm text-white font-medium capitalize">{exec.agent_type} Agent</p>
+                        <span className={`badge text-[9px] ${
+                          exec.status === 'completed' ? 'badge-success' :
+                          exec.status === 'failed' ? 'badge-error' : 'badge-warning'
+                        }`}>{exec.status}</span>
+                      </div>
+                      {exec.output_data?.summary && (
+                        <p className="text-xs text-gray-500 mt-1">{exec.output_data.summary}</p>
+                      )}
+                      {exec.error_message && (
+                        <p className="text-xs text-red-400/80 mt-1">{exec.error_message}</p>
+                      )}
+                      {exec.tokens_used > 0 && (
+                        <span className="text-[10px] text-gray-700 mt-1 block">{exec.tokens_used.toLocaleString()} tokens</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {/* Live events */}
+                {events.map((event, i) => (
+                  <div key={i} className={`flex gap-3 py-3 ${i < events.length - 1 ? 'border-b border-white/[0.03]' : ''}`}>
+                    <div className="flex flex-col items-center">
+                      <span className="text-lg">{STEP_ICONS[event.type] || '📌'}</span>
+                      {i < events.length - 1 && <div className="w-px flex-1 bg-white/[0.06] mt-1"></div>}
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm text-white font-medium">
+                          {event.type === 'connected' ? 'Live Stream Connected' :
+                           event.type === 'agent_started' ? `${event.agent || ''} Agent Started`.trim() :
+                           event.type === 'agent_completed' ? `${event.agent || ''} Agent Completed`.trim() :
+                           event.type === 'agent_failed' ? `${event.agent || ''} Agent Failed`.trim() :
+                           event.type === 'planning' ? 'Planning Subtasks' :
+                           event.type === 'context_loaded' ? 'RAG Context Loaded' :
+                           event.type === 'thinking' ? 'AI Thinking...' :
+                           event.type === 'code_generated' ? 'Code Generated' :
+                           event.type === 'audit_passed' ? 'Audit Passed' :
+                           event.type === 'audit_blocked' ? 'Audit Blocked' :
+                           event.type === 'pr_created' ? 'Pull Request Created' :
+                           event.type === 'task_completed' ? 'Task Completed' :
+                           event.type === 'task_failed' ? 'Task Failed' :
+                           event.type}
+                        </p>
+                        <span className="text-[10px] text-gray-700">{formatTime(event.timestamp)}</span>
+                      </div>
+                      {event.message && <p className="text-xs text-gray-500 mt-0.5">{event.message}</p>}
+                      {event.summary && <p className="text-xs text-gray-500 mt-0.5">{event.summary}</p>}
+                      {event.title && event.type !== 'connected' && <p className="text-xs text-gray-600 mt-0.5">{event.title}</p>}
+                      {event.error && <p className="text-xs text-red-400/80 mt-0.5">{event.error}</p>}
+                      {event.pr_url && <a href={event.pr_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-400 mt-0.5 block">View PR →</a>}
+                      {event.tokens > 0 && <span className="text-[10px] text-gray-700">{event.tokens.toLocaleString()} tokens</span>}
+                      {event.code && (
+                        <pre className="mt-2 p-3 bg-[#0d0d14] border border-white/[0.06] rounded-lg text-[10px] text-gray-400 font-mono overflow-x-auto max-h-40">{event.code}</pre>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {/* Active spinner */}
+                {task.status === 'in_progress' && (
+                  <div className="flex gap-3 py-3">
+                    <div className="flex flex-col items-center">
+                      <div className="w-5 h-5 border-2 border-violet-500/30 border-t-violet-500 rounded-full animate-spin"></div>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-0.5">Processing...</p>
+                  </div>
+                )}
+
+                <div ref={eventsEndRef} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Task Info */}
+        <div className="space-y-4">
+          <div className="card p-5 space-y-4">
+            <h3 className="text-sm font-semibold text-white">Task Info</h3>
+            <div className="space-y-3 text-xs">
+              <div className="flex justify-between">
+                <span className="text-gray-500">Status</span>
+                <span className={STATUS_COLORS[task.status] || 'text-gray-400'}>{task.status}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Priority</span>
+                <span className="text-gray-300">{task.priority}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Source</span>
+                <span className="text-gray-300">{task.source}</span>
+              </div>
+              {task.total_tokens > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Tokens Used</span>
+                  <span className="text-gray-300">{task.total_tokens.toLocaleString()}</span>
+                </div>
+              )}
+              {task.branch_name && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Branch</span>
+                  <span className="text-violet-400 font-mono">{task.branch_name}</span>
+                </div>
+              )}
+            </div>
+            {task.pr_url && (
+              <a href={task.pr_url} target="_blank" rel="noopener noreferrer" className="btn-glow text-xs w-full text-center block">View Pull Request →</a>
+            )}
+            {task.error_message && (
+              <div className="p-3 bg-red-500/5 border border-red-500/15 rounded-xl">
+                <p className="text-[10px] text-red-400">{task.error_message}</p>
+              </div>
+            )}
+          </div>
+
+          <div className="card p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Agents ({executions.length})</h3>
+            {executions.length === 0 ? (
+              <p className="text-xs text-gray-600">No agents have executed yet</p>
+            ) : (
+              executions.map(exec => (
+                <div key={exec.id} className="flex items-center justify-between py-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${
+                      exec.status === 'completed' ? 'bg-emerald-500' :
+                      exec.status === 'failed' ? 'bg-red-500' : 'bg-amber-500 animate-pulse'
+                    }`}></span>
+                    <span className="text-xs text-gray-300 capitalize">{exec.agent_type}</span>
+                  </div>
+                  <span className="text-[10px] text-gray-600">{exec.tokens_used > 0 ? `${exec.tokens_used} tok` : ''}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

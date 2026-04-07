@@ -89,3 +89,38 @@ async def get_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
+
+
+@router.post("/{task_id}/start")
+async def start_task(task_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Envía la tarea al worker inmediatamente."""
+    from agentforge.api.v1.worker_ws import get_connected_workers, send_to_worker
+
+    result = await db.execute(select(Task).where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    workers = get_connected_workers()
+    if not workers:
+        raise HTTPException(status_code=400, detail="No worker connected. Run 'agentforge connect' first.")
+
+    # Marcar como in_progress
+    task.status = TaskStatus.IN_PROGRESS
+    await db.commit()
+
+    # Enviar al worker
+    sent = await send_to_worker({
+        "type": "task_assigned",
+        "task_id": str(task.id),
+        "title": task.title,
+        "description": task.description or "",
+        "project_id": str(task.project_id),
+    })
+
+    if not sent:
+        task.status = TaskStatus.PENDING
+        await db.commit()
+        raise HTTPException(status_code=503, detail="Failed to send task to worker. Try again.")
+
+    return {"message": "Task sent to worker", "task_id": str(task.id)}

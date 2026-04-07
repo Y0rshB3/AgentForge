@@ -53,22 +53,33 @@ async def worker_websocket(websocket: WebSocket, token: str = ""):
                 msg = await asyncio.wait_for(websocket.receive_text(), timeout=60)
                 data = json.loads(msg)
 
-                if data.get("type") == "ping":
+                msg_type = data.get("type", "")
+
+                if msg_type == "ping":
                     await websocket.send_text(json.dumps({"type": "pong"}))
 
-                elif data.get("type") == "worker_info":
-                    # CLI envía info de la máquina al conectarse
+                elif msg_type == "worker_info":
                     _workers[worker_id]["hostname"] = data.get("hostname", "")
 
-                elif data.get("type") == "task_result":
+                elif msg_type == "task_result":
                     logger.info("Worker %s completed task: %s", worker_id, data.get("task_id", ""))
                     _workers[worker_id]["status"] = "idle"
                     _workers[worker_id]["tasks_completed"] += 1
                     await _handle_task_result(data)
 
-                elif data.get("type") == "scan_result":
+                elif msg_type == "scan_result":
                     logger.info("Worker %s scan result: %s", worker_id, data.get("success"))
                     _workers[worker_id]["status"] = "idle"
+
+                elif msg_type in ("task_started", "planning", "context_loaded",
+                                  "agent_started", "agent_completed", "agent_failed",
+                                  "thinking", "code_generated", "task_completed", "task_failed"):
+                    # Reenviar eventos de ejecución al dashboard via WebSocket de tarea
+                    from agentforge.api.v1.ws import _broadcast
+                    task_id = data.get("task_id", "")
+                    if task_id:
+                        await _broadcast(task_id, data)
+                    logger.debug("Forwarded %s for task %s", msg_type, task_id[:8] if task_id else "?")
 
             except TimeoutError:
                 await websocket.send_text(json.dumps({"type": "heartbeat"}))

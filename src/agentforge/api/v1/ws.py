@@ -108,6 +108,12 @@ async def task_websocket(websocket: WebSocket, task_id: str, token: str = ""):
         await websocket.close(code=4001, reason="Authentication required")
         return
 
+    # Connection limits to prevent DoS
+    max_per_task = 10
+    if task_id in _connections and len(_connections[task_id]) >= max_per_task:
+        await websocket.close(code=4008, reason="Too many connections for this task")
+        return
+
     await websocket.accept()
 
     if task_id not in _connections:

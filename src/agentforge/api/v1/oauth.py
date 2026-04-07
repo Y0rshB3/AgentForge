@@ -9,6 +9,7 @@ Flujo:
 """
 
 import logging
+import secrets
 import urllib.parse as _urlparse
 
 import httpx
@@ -97,7 +98,7 @@ async def github_callback(code: str, state: str = "dashboard"):
             user = User(
                 email=primary_email,
                 name=gh_user.get("name") or gh_user.get("login", ""),
-                hashed_password=hash_password(f"oauth-github-{gh_user.get('id', '')}"),
+                hashed_password=hash_password(secrets.token_urlsafe(32)),
                 role=UserRole.LEAD,
             )
             db.add(user)
@@ -180,7 +181,7 @@ async def google_callback(code: str, state: str = "dashboard"):
             user = User(
                 email=email,
                 name=name,
-                hashed_password=hash_password(f"oauth-google-{userinfo.get('id', '')}"),
+                hashed_password=hash_password(secrets.token_urlsafe(32)),
                 role=UserRole.LEAD,
             )
             db.add(user)

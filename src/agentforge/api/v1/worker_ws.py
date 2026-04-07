@@ -34,8 +34,10 @@ async def worker_websocket(websocket: WebSocket, token: str = ""):
         await websocket.close(code=4001, reason="Invalid token")
         return
 
+    import secrets as _secrets
+
     await websocket.accept()
-    worker_id = f"worker-{user_id[:8]}"
+    worker_id = f"worker-{user_id[:8]}-{_secrets.token_hex(4)}"
     _workers[worker_id] = {
         "ws": websocket,
         "user_id": user_id,
@@ -141,28 +143,30 @@ async def disconnect_worker(worker_id: str):
 # ─── Helpers ─────────────────────────────────────────────────────────
 
 async def _get_pending_task() -> dict | None:
-    from sqlalchemy import select
+    from sqlalchemy import text
 
     from agentforge.db.engine import async_session
-    from agentforge.db.models.task import Task, TaskStatus
 
     try:
         async with async_session() as db:
+            # Atomic: SELECT FOR UPDATE SKIP LOCKED prevents double-assignment
             result = await db.execute(
-                select(Task)
-                .where(Task.status == TaskStatus.PENDING)
-                .order_by(Task.created_at)
-                .limit(1)
+                text(
+                    "UPDATE tasks SET status = 'in_progress', updated_at = now() "
+                    "WHERE id = ("
+                    "  SELECT id FROM tasks WHERE status = 'pending' "
+                    "  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+                    ") RETURNING id, title, description, project_id"
+                )
             )
-            task = result.scalar_one_or_none()
-            if task:
-                task.status = TaskStatus.IN_PROGRESS
-                await db.commit()
+            row = result.fetchone()
+            await db.commit()
+            if row:
                 return {
-                    "id": str(task.id),
-                    "title": task.title,
-                    "description": task.description,
-                    "project_id": str(task.project_id),
+                    "id": str(row.id),
+                    "title": row.title,
+                    "description": row.description or "",
+                    "project_id": str(row.project_id),
                 }
     except Exception:
         logger.debug("Error fetching pending task")

@@ -466,30 +466,50 @@ async def _execute_task(ws, task_id: str, title: str, description: str, project_
         # Build prompt with structured agent workflow
         agent_list = ", ".join(agents_config.keys()) if agents_config else "general"
 
-        prompt = f"""Task: {title}
+        # Generate branch name from task
+        branch_name = f"feature/task-{task_id[:8]}"
 
+        prompt = f"""Task: {title}
 Description: {description}
 
-You are working as a team of agents: [{agent_list}].
-Work step by step. For each phase of work, clearly indicate which agent role you are acting as.
+IMPORTANT WORKFLOW — Follow these steps exactly:
 
-Use this format to report your progress:
-- Start each phase with: "## [AGENT_NAME] - Phase description"
-- When switching roles, announce: "## [NEXT_AGENT] - What this agent will do"
-- When done with a phase: "## [AGENT_NAME] DONE - Summary of what was accomplished"
+1. FIRST create a new branch:
+   $ git checkout -b {branch_name}
 
-Example workflow:
-## [leader] - Analyzing task and planning approach
-(analysis here)
-## [backend] - Implementing the API endpoint
-(code changes here)
-## [backend] DONE - Created POST /api/users endpoint
-## [qa] - Writing tests for the new endpoint
-(test code here)
-## [qa] DONE - Added 3 unit tests, all passing
+2. Work as a team of agents: [{agent_list}].
+   For each phase, announce which agent is working:
+   - "## [AGENT_NAME] - What this agent will do"
+   - When done: "## [AGENT_NAME] DONE - Summary"
 
-Execute the task now. Make real code changes, modify files as needed.
-Commit your changes with a descriptive message when done."""
+3. After making all changes, the AUDITOR must review:
+   ## [auditor] - Reviewing all changes
+   $ git diff
+   Review the diff for: security issues, code quality, bugs, best practices.
+   ## [auditor] DONE - Approved (or list issues found)
+
+4. ONLY if auditor approves, commit to the branch:
+   $ git add -A
+   $ git commit -m "feat: {title}"
+
+5. Do NOT push or create PRs. Just commit locally.
+
+Example:
+## [leader] - Analyzing task
+(brief plan)
+## [leader] DONE - Plan: 1) Backend endpoint, 2) Frontend component, 3) Review
+## [backend] - Creating the API endpoint
+(make code changes)
+## [backend] DONE - Added POST /api/upload endpoint with multer
+## [frontend] - Adding upload component
+(make UI changes)
+## [frontend] DONE - Created AvatarUpload.vue component
+## [auditor] - Reviewing all changes
+(review git diff)
+## [auditor] DONE - Approved. No security issues found.
+$ git add -A && git commit -m "feat: {title}"
+
+Start now."""
 
         # Execute with CodeRunner
         active = leader_agent or "leader"

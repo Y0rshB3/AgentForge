@@ -6,6 +6,8 @@ const STEP_ICONS = {
   task_started: '🚀',
   planning: '📋',
   context_loaded: '📚',
+  runner_started: '⚡',
+  runner_completed: '✨',
   agent_started: '🤖',
   agent_completed: '✅',
   agent_failed: '❌',
@@ -16,8 +18,23 @@ const STEP_ICONS = {
   task_failed: '💥',
   thinking: '🧠',
   code_generated: '💻',
+  command: '⚙️',
   error: '⚠️',
+  connected: '📡',
 }
+
+const AGENT_LABELS = {
+  leader: '👑 Leader',
+  backend: '⚙️ Backend',
+  frontend: '🎨 Frontend',
+  qa: '🧪 QA',
+  auditor: '🛡️ Auditor',
+  devops: '🚀 DevOps',
+  security: '🔒 Security',
+  documentation: '📝 Docs',
+}
+
+const getAgentLabel = (name) => AGENT_LABELS[name] || `🤖 ${name?.charAt(0).toUpperCase()}${name?.slice(1) || ''}`
 
 const STATUS_COLORS = {
   pending: 'text-gray-500',
@@ -315,18 +332,18 @@ export default function TaskDetail() {
                       <div className="flex items-center justify-between">
                         <p className="text-sm text-white font-medium">
                           {event.type === 'connected' ? 'Live Stream Connected' :
-                           event.type === 'agent_started' ? `${event.agent || ''} Agent Started`.trim() :
-                           event.type === 'agent_completed' ? `${event.agent || ''} Agent Completed`.trim() :
-                           event.type === 'agent_failed' ? `${event.agent || ''} Agent Failed`.trim() :
-                           event.type === 'planning' ? 'Planning Subtasks' :
-                           event.type === 'context_loaded' ? 'RAG Context Loaded' :
-                           event.type === 'thinking' ? 'AI Thinking...' :
-                           event.type === 'code_generated' ? 'Code Generated' :
-                           event.type === 'audit_passed' ? 'Audit Passed' :
-                           event.type === 'audit_blocked' ? 'Audit Blocked' :
-                           event.type === 'pr_created' ? 'Pull Request Created' :
-                           event.type === 'task_completed' ? 'Task Completed' :
-                           event.type === 'task_failed' ? 'Task Failed' :
+                           event.type === 'agent_started' ? `${getAgentLabel(event.agent)} Started` :
+                           event.type === 'agent_completed' ? `${getAgentLabel(event.agent)} Completed` :
+                           event.type === 'agent_failed' ? `${getAgentLabel(event.agent)} Failed` :
+                           event.type === 'planning' ? '📋 Planning' :
+                           event.type === 'context_loaded' ? '📚 Context Loaded' :
+                           event.type === 'runner_started' ? '⚡ Code Runner' :
+                           event.type === 'runner_completed' ? '✨ Execution Complete' :
+                           event.type === 'thinking' ? '🧠 Thinking' :
+                           event.type === 'code_generated' ? '💻 Code Change' :
+                           event.type === 'command' ? '⚙️ Command' :
+                           event.type === 'task_completed' ? '🎉 Task Completed' :
+                           event.type === 'task_failed' ? '💥 Task Failed' :
                            event.type}
                         </p>
                         <span className="text-[10px] text-gray-700">{formatTime(event.timestamp)}</span>
@@ -419,7 +436,7 @@ export default function TaskDetail() {
                         state.status === 'done' ? 'bg-emerald-500' :
                         state.status === 'failed' ? 'bg-red-500' : 'bg-gray-600'
                       }`}></span>
-                      <span className="text-xs text-white font-medium capitalize">{name}</span>
+                      <span className="text-xs text-white font-medium">{getAgentLabel(name)}</span>
                       <span className={`text-[9px] ml-auto ${
                         state.status === 'working' ? 'text-violet-400' :
                         state.status === 'done' ? 'text-emerald-400' :

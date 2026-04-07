@@ -159,58 +159,76 @@ class ClaudeCodeRunner(BaseCodeRunner):
         return None, None, False
 
     async def _handle_event(self, event, result, on_event):
-        """Procesa un evento stream-json de Claude Code."""
+        """Procesa un evento stream-json de Claude Code.
+
+        Solo emite eventos significativos al dashboard:
+        - Cambios de agente (## [agent] - desc)
+        - Archivos editados/creados (Edit, Write)
+        - Git commands (commit, branch)
+        - Resultado final
+
+        NO emite: Read, Glob, Grep, LS, internal tools, verbose text.
+        """
         event_type = event.get("type", "")
 
         if event_type == "assistant":
             content = event.get("message", {}).get("content", [])
             for block in content if isinstance(content, list) else []:
-                if isinstance(block, dict):
-                    if block.get("type") == "text":
-                        text = block.get("text", "")
-                        result.output += text + "\n"
+                if not isinstance(block, dict):
+                    continue
 
-                        if on_event:
-                            # Detect agent switches in text
-                            agent, msg, is_done = self._detect_agent_switch(text)
-                            if agent and is_done:
-                                await on_event("agent_completed", agent=agent, summary=msg)
-                            elif agent:
-                                await on_event("agent_started", agent=agent, message=msg)
-                            else:
-                                # Regular thinking output - truncate for dashboard
-                                clean = text.strip()
-                                if clean and len(clean) > 5:
-                                    await on_event("thinking", message=clean[:200])
+                if block.get("type") == "text":
+                    text = block.get("text", "")
+                    result.output += text + "\n"
 
-                    elif block.get("type") == "tool_use":
-                        tool = block.get("name", "")
-                        tool_input = block.get("input", {})
-                        if on_event:
-                            if tool == "Edit":
-                                file = tool_input.get("file_path", "")
-                                await on_event("code_generated", message=f"Editing: {file}")
-                                if file not in result.files_modified:
-                                    result.files_modified.append(file)
-                            elif tool == "Write":
-                                file = tool_input.get("file_path", "")
-                                await on_event("code_generated", message=f"Creating: {file}")
-                                if file not in result.files_modified:
-                                    result.files_modified.append(file)
-                            elif tool == "Bash":
-                                cmd = tool_input.get("command", "")
-                                await on_event("agent_started", agent="terminal", message=f"$ {cmd[:100]}")
-                            else:
-                                await on_event("agent_started", agent=tool, message=str(tool_input)[:100])
+                    if on_event:
+                        agent, msg, is_done = self._detect_agent_switch(text)
+                        if agent and is_done:
+                            await on_event("agent_completed", agent=agent, summary=msg)
+                        elif agent:
+                            await on_event("agent_started", agent=agent, message=msg)
+                        # Only emit significant thinking (skip short/noisy lines)
+                        elif len(text.strip()) > 50 and not text.strip().startswith(("```", "//", "#", "import ")):
+                            # Summarize: first sentence only
+                            summary = text.strip().split(". ")[0][:150]
+                            if summary:
+                                await on_event("thinking", message=summary)
+
+                elif block.get("type") == "tool_use":
+                    tool = block.get("name", "")
+                    tool_input = block.get("input", {})
+
+                    # Only emit file changes and significant commands
+                    if tool == "Edit" and on_event:
+                        file = tool_input.get("file_path", "")
+                        short = file.split("/")[-1] if "/" in file else file
+                        await on_event("code_generated", message=f"Editing: {short}", file=file)
+                        if file not in result.files_modified:
+                            result.files_modified.append(file)
+
+                    elif tool == "Write" and on_event:
+                        file = tool_input.get("file_path", "")
+                        short = file.split("/")[-1] if "/" in file else file
+                        await on_event("code_generated", message=f"Creating: {short}", file=file)
+                        if file not in result.files_modified:
+                            result.files_modified.append(file)
+
+                    elif tool == "Bash" and on_event:
+                        cmd = tool_input.get("command", "")
+                        # Only show git commands and test runs
+                        if any(kw in cmd for kw in ("git ", "npm test", "pytest", "npm run")):
+                            await on_event("command", message=f"$ {cmd[:120]}")
+
+                    # Skip: Read, Glob, Grep, LS, etc (internal tools, not interesting)
 
         elif event_type == "result":
-            # Resultado final
-            result.tokens_used = event.get("total_cost_usd", 0)
             cost = event.get("total_cost_usd", 0)
+            tokens = event.get("total_tokens", 0)
+            result.tokens_used = tokens
+            result.cost = cost
             if on_event:
-                await on_event("agent_completed", agent="claude",
-                               summary=f"Done. Cost: ${cost:.4f}" if cost else "Done.",
-                               tokens=event.get("total_tokens", 0))
+                summary = f"Cost: ${cost:.4f} | {tokens:,} tokens" if cost else f"{tokens:,} tokens"
+                await on_event("runner_completed", summary=summary, tokens=tokens)
 
 
 class OpenCodeRunner(BaseCodeRunner):

@@ -45,11 +45,15 @@ async def _resolve_workspace(repo_id: str) -> str | None:
 @router.websocket("/terminal/{repo_id}")
 async def terminal_websocket(websocket: WebSocket, repo_id: str, token: str = ""):
     """Terminal interactiva via WebSocket. Requiere JWT token."""
-    # Auth: validate token BEFORE accepting
+    # Auth: validate token BEFORE accepting. Only admin/lead can access terminal.
     try:
         payload = verify_token(token)
     except Exception:
         await websocket.close(code=4001, reason="Authentication required")
+        return
+
+    if payload.role not in ("admin", "lead"):
+        await websocket.close(code=4003, reason="Terminal access requires admin or lead role")
         return
 
     await websocket.accept()
@@ -80,7 +84,11 @@ async def terminal_websocket(websocket: WebSocket, repo_id: str, token: str = ""
             stderr=asyncio.subprocess.STDOUT,
             cwd=workspace,
             env={
-                **os.environ,
+                # Sanitized env: only safe vars, no secrets
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": os.environ.get("HOME", "/tmp"),
+                "USER": os.environ.get("USER", "agentforge"),
+                "LANG": os.environ.get("LANG", "en_US.UTF-8"),
                 "TERM": "xterm-256color",
                 "AGENTFORGE_REPO_ID": repo_id,
                 "AGENTFORGE_WORKSPACE": workspace,
@@ -131,15 +139,26 @@ async def execute_command(
     user: TokenPayload = Depends(require_auth),
 ):
     """Ejecuta un comando en el workspace. Solo comandos de la whitelist."""
-    # Validate command against whitelist
-    base_cmd = command.strip().split()[0] if command.strip() else ""
+    args = command.strip().split()
+    if not args:
+        return {"error": "Empty command"}
 
+    base_cmd = args[0]
     if base_cmd not in ("git", "ls", "pwd", "cat", "head", "tail"):
         return {"error": f"Command not allowed: '{base_cmd}'. Only git, ls, pwd, cat, head, tail are permitted."}
 
     workspace = await _resolve_workspace(repo_id)
     if not workspace or not Path(workspace).exists():
-        return {"error": "Workspace not found", "path": workspace}
+        return {"error": "Workspace not found"}
+
+    # For file-reading commands, validate target paths are within workspace
+    if base_cmd in ("cat", "head", "tail") and len(args) > 1:
+        for file_arg in args[1:]:
+            if file_arg.startswith("-"):
+                continue  # skip flags like -n
+            target = (Path(workspace) / file_arg).resolve()
+            if not str(target).startswith(str(Path(workspace).resolve())):
+                return {"error": f"Path traversal denied: '{file_arg}'"}
 
     # Path containment: ensure workspace is valid
     resolved = Path(workspace).resolve()

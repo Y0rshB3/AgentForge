@@ -64,6 +64,14 @@ class AgentPluginConfig:
         if not self.module or not self.class_name:
             raise ValueError(f"Plugin '{self.name}': module and class_name required for dynamic loading")
 
+        # Security: only allow imports from safe module prefixes
+        allowed_prefixes = ("agentforge.", "agentforge_plugins.")
+        if not any(self.module.startswith(p) for p in allowed_prefixes):
+            raise ImportError(
+                f"Plugin '{self.name}': module '{self.module}' not allowed. "
+                f"Must start with: {', '.join(allowed_prefixes)}"
+            )
+
         try:
             mod = importlib.import_module(self.module)
             cls = getattr(mod, self.class_name)

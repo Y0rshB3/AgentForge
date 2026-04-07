@@ -8,12 +8,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentforge.api.deps import get_db
+from agentforge.auth.deps import require_auth
+from agentforge.auth.jwt import TokenPayload
 from agentforge.db.models.user_api_key import UserApiKey
 from agentforge.utils.crypto import decrypt_value, encrypt_value
 
 router = APIRouter(prefix="/user/api-keys", tags=["user-keys"])
-
-TEMP_USER_ID = "4ab45a54-5ad5-4456-b724-88898fffe7ad"
 
 
 class KeyCreate(BaseModel):
@@ -32,8 +32,8 @@ class KeyResponse(BaseModel):
 
 
 @router.get("/", response_model=list[KeyResponse])
-async def list_keys(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(UserApiKey).where(UserApiKey.user_id == TEMP_USER_ID))
+async def list_keys(db: AsyncSession = Depends(get_db), user: TokenPayload = Depends(require_auth)):
+    result = await db.execute(select(UserApiKey).where(UserApiKey.user_id == user.sub))
     keys = result.scalars().all()
     return [
         KeyResponse(
@@ -45,9 +45,9 @@ async def list_keys(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/", response_model=KeyResponse, status_code=201)
-async def add_key(payload: KeyCreate, db: AsyncSession = Depends(get_db)):
+async def add_key(payload: KeyCreate, db: AsyncSession = Depends(get_db), user: TokenPayload = Depends(require_auth)):
     key = UserApiKey(
-        user_id=TEMP_USER_ID,
+        user_id=user.sub,
         provider=payload.provider,
         encrypted_key=encrypt_value(payload.key),
         label=payload.label,
@@ -62,8 +62,8 @@ async def add_key(payload: KeyCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.delete("/{key_id}", status_code=204)
-async def delete_key(key_id: UUID, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(UserApiKey).where(UserApiKey.id == key_id, UserApiKey.user_id == TEMP_USER_ID))
+async def delete_key(key_id: UUID, db: AsyncSession = Depends(get_db), user: TokenPayload = Depends(require_auth)):
+    result = await db.execute(select(UserApiKey).where(UserApiKey.id == key_id, UserApiKey.user_id == user.sub))
     key = result.scalar_one_or_none()
     if not key:
         raise HTTPException(404, "Key not found")
@@ -72,7 +72,7 @@ async def delete_key(key_id: UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{key_id}/test")
-async def test_key(key_id: UUID, db: AsyncSession = Depends(get_db)):
+async def test_key(key_id: UUID, db: AsyncSession = Depends(get_db), user: TokenPayload = Depends(require_auth)):
     """Prueba que una API key funcione haciendo una llamada mínima."""
     result = await db.execute(select(UserApiKey).where(UserApiKey.id == key_id))
     key = result.scalar_one_or_none()

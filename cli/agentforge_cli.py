@@ -930,9 +930,8 @@ def cmd_projects(args):
 def cmd_exec(args):
     """Run a command in current directory."""
     cwd = os.getcwd()
-    command = " ".join(args.command)
-    print(f"  \033[36m$\033[0m {command}")
-    result = subprocess.run(command, shell=True, cwd=cwd)
+    print(f"  \033[36m$\033[0m {' '.join(args.command)}")
+    result = subprocess.run(args.command, cwd=cwd)
     sys.exit(result.returncode)
 
 

@@ -120,6 +120,9 @@ async def save_file_content(repo_id: str, path: str, payload: FileSave):
     base = await _get_repo_path(repo_id)
     target = _safe_resolve(base, path)
 
+    if len(payload.content) > 1_000_000:
+        raise HTTPException(400, "Content too large (>1MB)")
+
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(payload.content, encoding="utf-8")
 

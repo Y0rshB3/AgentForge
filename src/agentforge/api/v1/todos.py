@@ -6,11 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentforge.api.deps import get_db
+from agentforge.auth.deps import require_auth
+from agentforge.auth.jwt import TokenPayload
 from agentforge.db.models.todo import Todo, TodoPriority
 
 router = APIRouter(prefix="/todos", tags=["todos"])
-
-TEMP_USER_ID = "4ab45a54-5ad5-4456-b724-88898fffe7ad"
 
 
 class TodoCreate(BaseModel):
@@ -37,8 +37,10 @@ class TodoResponse(BaseModel):
 
 
 @router.post("/", response_model=TodoResponse, status_code=201)
-async def create_todo(payload: TodoCreate, db: AsyncSession = Depends(get_db)):
-    todo = Todo(user_id=TEMP_USER_ID, title=payload.title, project_id=payload.project_id, priority=payload.priority)
+async def create_todo(payload: TodoCreate, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
+    todo = Todo(user_id=user.sub, title=payload.title, project_id=payload.project_id, priority=payload.priority)
     db.add(todo)
     await db.commit()
     await db.refresh(todo)
@@ -46,8 +48,10 @@ async def create_todo(payload: TodoCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/", response_model=list[TodoResponse])
-async def list_todos(project_id: UUID | None = None, completed: bool | None = None, db: AsyncSession = Depends(get_db)):
-    query = select(Todo).where(Todo.user_id == TEMP_USER_ID)
+async def list_todos(project_id: UUID | None = None, completed: bool | None = None, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
+    query = select(Todo).where(Todo.user_id == user.sub)
     if project_id:
         query = query.where(Todo.project_id == project_id)
     if completed is not None:
@@ -57,7 +61,9 @@ async def list_todos(project_id: UUID | None = None, completed: bool | None = No
 
 
 @router.put("/{todo_id}", response_model=TodoResponse)
-async def update_todo(todo_id: UUID, payload: TodoUpdate, db: AsyncSession = Depends(get_db)):
+async def update_todo(todo_id: UUID, payload: TodoUpdate, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
     result = await db.execute(select(Todo).where(Todo.id == todo_id))
     todo = result.scalar_one_or_none()
     if not todo:
@@ -74,7 +80,9 @@ async def update_todo(todo_id: UUID, payload: TodoUpdate, db: AsyncSession = Dep
 
 
 @router.delete("/{todo_id}", status_code=204)
-async def delete_todo(todo_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_todo(todo_id: UUID, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
     result = await db.execute(select(Todo).where(Todo.id == todo_id))
     todo = result.scalar_one_or_none()
     if not todo:

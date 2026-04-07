@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentforge.api.deps import get_db
+from agentforge.auth.deps import require_auth
+from agentforge.auth.jwt import TokenPayload
 from agentforge.db.models.note import Note
 
 router = APIRouter(prefix="/notes", tags=["notes"])
@@ -34,13 +36,12 @@ class NoteResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# TODO: get user_id from JWT token when auth middleware is wired
-TEMP_USER_ID = "4ab45a54-5ad5-4456-b724-88898fffe7ad"
-
 
 @router.post("/", response_model=NoteResponse, status_code=201)
-async def create_note(payload: NoteCreate, db: AsyncSession = Depends(get_db)):
-    note = Note(user_id=TEMP_USER_ID, title=payload.title, content=payload.content,
+async def create_note(payload: NoteCreate, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
+    note = Note(user_id=user.sub, title=payload.title, content=payload.content,
                 project_id=payload.project_id, pinned=payload.pinned)
     db.add(note)
     await db.commit()
@@ -49,8 +50,10 @@ async def create_note(payload: NoteCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/", response_model=list[NoteResponse])
-async def list_notes(project_id: UUID | None = None, db: AsyncSession = Depends(get_db)):
-    query = select(Note).where(Note.user_id == TEMP_USER_ID)
+async def list_notes(project_id: UUID | None = None, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
+    query = select(Note).where(Note.user_id == user.sub)
     if project_id:
         query = query.where(Note.project_id == project_id)
     result = await db.execute(query.order_by(Note.pinned.desc(), Note.updated_at.desc()))
@@ -58,7 +61,9 @@ async def list_notes(project_id: UUID | None = None, db: AsyncSession = Depends(
 
 
 @router.get("/{note_id}", response_model=NoteResponse)
-async def get_note(note_id: UUID, db: AsyncSession = Depends(get_db)):
+async def get_note(note_id: UUID, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
     result = await db.execute(select(Note).where(Note.id == note_id))
     note = result.scalar_one_or_none()
     if not note:
@@ -67,7 +72,9 @@ async def get_note(note_id: UUID, db: AsyncSession = Depends(get_db)):
 
 
 @router.put("/{note_id}", response_model=NoteResponse)
-async def update_note(note_id: UUID, payload: NoteUpdate, db: AsyncSession = Depends(get_db)):
+async def update_note(note_id: UUID, payload: NoteUpdate, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
     result = await db.execute(select(Note).where(Note.id == note_id))
     note = result.scalar_one_or_none()
     if not note:
@@ -84,7 +91,9 @@ async def update_note(note_id: UUID, payload: NoteUpdate, db: AsyncSession = Dep
 
 
 @router.delete("/{note_id}", status_code=204)
-async def delete_note(note_id: UUID, db: AsyncSession = Depends(get_db)):
+async def delete_note(note_id: UUID, db: AsyncSession = Depends(get_db),
+    user: TokenPayload = Depends(require_auth),
+):
     result = await db.execute(select(Note).where(Note.id == note_id))
     note = result.scalar_one_or_none()
     if not note:

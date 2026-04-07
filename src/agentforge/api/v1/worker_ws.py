@@ -187,15 +187,16 @@ async def _handle_task_result(data: dict):
             result = await db.execute(select(Task).where(Task.id == task_id))
             task = result.scalar_one_or_none()
             if task:
-                task.status = TaskStatus.COMPLETED if success else TaskStatus.FAILED
+                # Success → review (not completed — user must approve)
+                # Failed → failed
+                task.status = TaskStatus.REVIEW if success else TaskStatus.FAILED
                 task.pr_url = data.get("pr_url", "")
                 task.branch_name = data.get("branch_name", "")
                 task.total_tokens = data.get("tokens_used", 0)
                 task.error_message = data.get("error")
-                # Save Claude Code session ID for resume
                 if data.get("session_id"):
                     task.session_id = data["session_id"]
-                    task.session_status = "closed" if success else "paused"
+                    task.session_status = "paused"  # Keep session alive for resume
                 await db.commit()
     except Exception:
         logger.exception("Error updating task result: %s", task_id)

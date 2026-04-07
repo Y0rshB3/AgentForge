@@ -41,6 +41,7 @@ export const api = {
   createTask: (data) => post('/tasks/', data),
   startTask: (id, mode = 'terminal') => post(`/tasks/${id}/start`, { mode }),
   respondToTask: (id, message) => post(`/tasks/${id}/respond`, { message }),
+  reviewTask: (id, action, feedback = '') => post(`/tasks/${id}/review`, { action, feedback }),
 
   // Executions
   getExecutions: (taskId) => request(`/executions/by-task/${taskId}`),

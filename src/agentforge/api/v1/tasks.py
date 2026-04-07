@@ -180,3 +180,57 @@ async def respond_to_task(
     task.session_status = "active"
     await db.commit()
     return {"message": "Response sent to worker"}
+
+
+class ReviewAction(BaseModel):
+    action: str  # "approve" or "request_changes"
+    feedback: str = ""
+
+
+@router.post("/{task_id}/review")
+async def review_task(
+    task_id: UUID,
+    payload: ReviewAction,
+    db: AsyncSession = Depends(get_db),
+):
+    """Aprobar o pedir cambios en una tarea que está en review."""
+    result = await db.execute(select(Task).where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(404, "Task not found")
+
+    if task.status != TaskStatus.REVIEW:
+        raise HTTPException(400, f"Task is not in review (status: {task.status.value})")
+
+    if payload.action == "approve":
+        task.status = TaskStatus.COMPLETED
+        task.session_status = "closed"
+        await db.commit()
+        return {"message": "Task approved and completed", "status": "completed"}
+
+    elif payload.action == "request_changes":
+        # Send feedback back to worker to continue working
+        from agentforge.api.v1.worker_ws import get_connected_workers, send_to_worker
+
+        task.status = TaskStatus.IN_PROGRESS
+        task.session_status = "active"
+        task.error_message = None
+        await db.commit()
+
+        workers = get_connected_workers()
+        if workers and task.session_id:
+            await send_to_worker({
+                "type": "task_assigned",
+                "task_id": str(task.id),
+                "title": task.title,
+                "description": f"FEEDBACK: {payload.feedback}\n\nOriginal task: {task.description}",
+                "project_id": str(task.project_id),
+                "mode": "terminal",
+                "resume_session": task.session_id,
+            })
+            return {"message": "Feedback sent to worker, task resumed", "status": "in_progress"}
+        else:
+            return {
+                "message": "Changes requested. Start the task again with a worker connected.",
+                "status": "in_progress",
+            }

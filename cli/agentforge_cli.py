@@ -267,6 +267,11 @@ def cmd_connect(args):
 # Active user responses waiting to be consumed by sessions
 _user_responses: dict[str, str] = {}
 
+# Semaphore for parallel task execution (max concurrent tasks)
+MAX_CONCURRENT_TASKS = int(os.environ.get("MAX_CONCURRENT_TASKS", "3"))
+_task_semaphore: asyncio.Semaphore | None = None
+_active_tasks: dict[str, str] = {}  # {task_id: title}
+
 
 async def _connect_worker(ws_url: str, token: str):
     try:
@@ -276,6 +281,9 @@ async def _connect_worker(ws_url: str, token: str):
         print("    Falling back to HTTP polling...\n")
         await _poll_worker(token)
         return
+
+    global _task_semaphore
+    _task_semaphore = asyncio.Semaphore(MAX_CONCURRENT_TASKS)
 
     url = f"{ws_url}/api/v1/ws/worker?token={token}"
     running = True
@@ -303,7 +311,7 @@ async def _connect_worker(ws_url: str, token: str):
                             msg_type = data.get("type", "")
                             # Task execution runs as concurrent task so it doesn't block recv
                             if msg_type == "task_assigned":
-                                asyncio.create_task(_handle_task_message(data, ws))
+                                asyncio.create_task(_run_task_with_semaphore(data, ws))
                             else:
                                 await _handle_task_message(data, ws)
                         except asyncio.TimeoutError:
@@ -354,6 +362,25 @@ async def _poll_worker(token: str):
         except Exception:
             pass
         await asyncio.sleep(5)
+
+
+async def _run_task_with_semaphore(data: dict, ws=None):
+    """Wraps task execution with semaphore for concurrency control."""
+    task_id = data.get("task_id", "?")
+    title = data.get("title", "")
+
+    if len(_active_tasks) >= MAX_CONCURRENT_TASKS:
+        print(f"  \033[33m⚠\033[0m  Max concurrent tasks ({MAX_CONCURRENT_TASKS}) reached. Queuing: {title[:50]}")
+
+    async with _task_semaphore:
+        _active_tasks[task_id] = title
+        active = len(_active_tasks)
+        if active > 1:
+            print(f"  \033[36m⟳\033[0m Running {active} tasks in parallel")
+        try:
+            await _handle_task_message(data, ws)
+        finally:
+            _active_tasks.pop(task_id, None)
 
 
 async def _handle_task_message(data: dict, ws=None):

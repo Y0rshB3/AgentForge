@@ -122,6 +122,54 @@ def handle_tools_list():
                     "required": ["project_id"],
                 },
             },
+            {
+                "name": "search_code",
+                "description": "Exact text/regex search across project files (like grep). Much more precise than RAG for finding specific functions, variables, imports, or strings. Use this BEFORE rag_search when looking for specific code.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Text or pattern to search for (e.g. 'getProfile', 'import auth', 'router.post')"},
+                        "project_id": {"type": "string", "description": "Project UUID"},
+                        "file_pattern": {"type": "string", "description": "File glob pattern (e.g. '*.js', '*.py')", "default": ""},
+                    },
+                    "required": ["query", "project_id"],
+                },
+            },
+            {
+                "name": "find_file",
+                "description": "Find files by name pattern in the project. Returns matching file paths.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": {"type": "string", "description": "File name pattern (e.g. 'auth', 'controller', '*.routes.js')"},
+                        "project_id": {"type": "string", "description": "Project UUID"},
+                    },
+                    "required": ["pattern", "project_id"],
+                },
+            },
+            {
+                "name": "read_file",
+                "description": "Read the content of a specific file from the project repo.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_path": {"type": "string", "description": "Path relative to repo root (e.g. 'src/auth/login.js')"},
+                        "project_id": {"type": "string", "description": "Project UUID"},
+                    },
+                    "required": ["file_path", "project_id"],
+                },
+            },
+            {
+                "name": "repo_structure",
+                "description": "Get the structural map of the project: folder tree, services, controllers, routes, components. Gives a high-level overview without reading every file.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "Project UUID"},
+                    },
+                    "required": ["project_id"],
+                },
+            },
         ],
     }
 
@@ -194,7 +242,153 @@ def handle_tool_call(name, arguments):
             return [{"type": "text", "text": "\n".join(lines) if lines else "No agents configured."}]
         return [{"type": "text", "text": json.dumps(agents)}]
 
+    elif name == "search_code":
+        query = arguments.get("query", "")
+        project_id = arguments.get("project_id", "")
+        file_pattern = arguments.get("file_pattern", "")
+        repo_path = _get_repo_path(project_id)
+        if not repo_path:
+            return [{"type": "text", "text": "No local repo found. Use 'agentforge attach' first."}]
+
+        import subprocess
+        cmd = ["grep", "-rn", "--include", file_pattern or "*", "-l" if len(query) < 3 else "", query, repo_path]
+        cmd = [c for c in cmd if c]  # remove empty
+        try:
+            # Use grep for exact search
+            result = subprocess.run(
+                ["grep", "-rn", query, repo_path]
+                + (["--include", file_pattern] if file_pattern else []),
+                capture_output=True, text=True, timeout=10,
+                cwd=repo_path,
+            )
+            lines = result.stdout.strip().split("\n")[:30]  # Max 30 results
+            if lines and lines[0]:
+                # Clean paths to be relative
+                cleaned = []
+                for line in lines:
+                    cleaned.append(line.replace(repo_path + "/", ""))
+                return [{"type": "text", "text": f"Found {len(cleaned)} matches:\n" + "\n".join(cleaned)}]
+            return [{"type": "text", "text": f"No matches for '{query}'"}]
+        except Exception as e:
+            return [{"type": "text", "text": f"Search error: {e}"}]
+
+    elif name == "find_file":
+        pattern = arguments.get("pattern", "")
+        project_id = arguments.get("project_id", "")
+        repo_path = _get_repo_path(project_id)
+        if not repo_path:
+            return [{"type": "text", "text": "No local repo found."}]
+
+        import subprocess
+        try:
+            result = subprocess.run(
+                ["find", repo_path, "-type", "f", "-name", f"*{pattern}*",
+                 "-not", "-path", "*/.git/*", "-not", "-path", "*/node_modules/*"],
+                capture_output=True, text=True, timeout=10,
+            )
+            files = [f.replace(repo_path + "/", "") for f in result.stdout.strip().split("\n") if f][:30]
+            if files:
+                return [{"type": "text", "text": f"Found {len(files)} files:\n" + "\n".join(f"  {f}" for f in files)}]
+            return [{"type": "text", "text": f"No files matching '{pattern}'"}]
+        except Exception as e:
+            return [{"type": "text", "text": f"Find error: {e}"}]
+
+    elif name == "read_file":
+        file_path = arguments.get("file_path", "")
+        project_id = arguments.get("project_id", "")
+        repo_path = _get_repo_path(project_id)
+        if not repo_path:
+            return [{"type": "text", "text": "No local repo found."}]
+
+        import os
+        full_path = os.path.join(repo_path, file_path)
+        # Security: ensure path is within repo
+        if not os.path.realpath(full_path).startswith(os.path.realpath(repo_path)):
+            return [{"type": "text", "text": "Path traversal denied."}]
+        if not os.path.exists(full_path):
+            return [{"type": "text", "text": f"File not found: {file_path}"}]
+        try:
+            with open(full_path, errors="replace") as f:
+                content = f.read(50000)  # Max 50KB
+            return [{"type": "text", "text": f"--- {file_path} ---\n{content}"}]
+        except Exception as e:
+            return [{"type": "text", "text": f"Read error: {e}"}]
+
+    elif name == "repo_structure":
+        project_id = arguments.get("project_id", "")
+        repo_path = _get_repo_path(project_id)
+        if not repo_path:
+            return [{"type": "text", "text": "No local repo found."}]
+
+        import os
+        skip = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+        tree = []
+        services, controllers, routes, components = [], [], [], []
+
+        for root, dirs, files in os.walk(repo_path):
+            dirs[:] = [d for d in dirs if d not in skip]
+            depth = root.replace(repo_path, "").count(os.sep)
+            if depth > 4:
+                continue
+            indent = "  " * depth
+            folder = os.path.basename(root)
+            tree.append(f"{indent}{folder}/")
+            for f in sorted(files)[:15]:  # Max 15 files per dir
+                tree.append(f"{indent}  {f}")
+                fl = f.lower()
+                if "service" in fl:
+                    services.append(os.path.join(root, f).replace(repo_path + "/", ""))
+                if "controller" in fl:
+                    controllers.append(os.path.join(root, f).replace(repo_path + "/", ""))
+                if "route" in fl:
+                    routes.append(os.path.join(root, f).replace(repo_path + "/", ""))
+                if fl.endswith((".vue", ".jsx", ".tsx", ".svelte")) and "page" in fl.lower():
+                    components.append(os.path.join(root, f).replace(repo_path + "/", ""))
+
+        summary = ["## Repo Structure\n"]
+        summary.append("\n".join(tree[:100]))  # Max 100 lines
+        if services:
+            summary.append(f"\n## Services ({len(services)})\n" + "\n".join(f"  {s}" for s in services))
+        if controllers:
+            summary.append(f"\n## Controllers ({len(controllers)})\n" + "\n".join(f"  {c}" for c in controllers))
+        if routes:
+            summary.append(f"\n## Routes ({len(routes)})\n" + "\n".join(f"  {r}" for r in routes))
+        if components:
+            summary.append(f"\n## Page Components ({len(components)})\n" + "\n".join(f"  {c}" for c in components))
+
+        return [{"type": "text", "text": "\n".join(summary)}]
+
     return [{"type": "text", "text": f"Unknown tool: {name}"}]
+
+
+def _get_repo_path(project_id):
+    """Get local repo path for a project."""
+    try:
+        projects = _api_request("/projects/")
+        if not isinstance(projects, list):
+            return None
+        for p in projects:
+            if p["id"] == project_id:
+                for r in p.get("repositories", []):
+                    lp = r.get("local_path")
+                    if lp:
+                        import os
+                        if os.path.exists(lp):
+                            return lp
+        # Try fetching repos directly
+        for p in projects:
+            if p["id"] == project_id:
+                repos = _api_request(f"/repositories/by-project/{project_id}")
+                if isinstance(repos, list):
+                    for r in repos:
+                        lp = r.get("local_path")
+                        if lp:
+                            import os
+                            if os.path.exists(lp):
+                                return lp
+    except Exception:
+        pass
+    return None
 
 
 # ─── MCP stdio transport ─────────────────────────────────────────────

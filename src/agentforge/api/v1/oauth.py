@@ -9,6 +9,7 @@ Flujo:
 """
 
 import logging
+import urllib.parse as _urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -106,9 +107,11 @@ async def github_callback(code: str, state: str = "dashboard"):
 
         jwt_token = create_access_token(user.id, user.role.value, user.tenant_id)
 
-    # Redirigir: si state es una URL de CLI, redirigir con token
-    if state.startswith("http://localhost"):
-        return RedirectResponse(f"{state}?token={jwt_token}")
+    # Redirigir: validar redirect URI contra allowlist
+    if state:
+        parsed = _urlparse.urlparse(state)
+        if parsed.hostname in ("localhost", "127.0.0.1") and parsed.scheme == "http":
+            return RedirectResponse(f"{state}?token={jwt_token}")
 
     # Si no, redirigir al dashboard
     return RedirectResponse(f"/?token={jwt_token}")
@@ -186,7 +189,9 @@ async def google_callback(code: str, state: str = "dashboard"):
 
         jwt_token = create_access_token(user.id, user.role.value, user.tenant_id)
 
-    if state.startswith("http://localhost"):
-        return RedirectResponse(f"{state}?token={jwt_token}")
+    if state:
+        parsed = _urlparse.urlparse(state)
+        if parsed.hostname in ("localhost", "127.0.0.1") and parsed.scheme == "http":
+            return RedirectResponse(f"{state}?token={jwt_token}")
 
     return RedirectResponse(f"/?token={jwt_token}")

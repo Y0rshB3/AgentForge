@@ -98,14 +98,16 @@ def register_ws_hooks() -> None:
 
 
 @router.websocket("/ws/tasks/{task_id}")
-async def task_websocket(websocket: WebSocket, task_id: str):
-    """WebSocket para recibir eventos en tiempo real de una tarea.
+async def task_websocket(websocket: WebSocket, task_id: str, token: str = ""):
+    """WebSocket para recibir eventos en tiempo real de una tarea. Requiere JWT."""
+    from agentforge.auth.jwt import verify_token
 
-    El cliente se conecta y recibe JSON messages:
-        {"type": "agent_started", "agent": "backend", "title": "..."}
-        {"type": "agent_completed", "agent": "backend", "summary": "...", "tokens": 1500}
-        {"type": "pr_created", "pr_url": "https://..."}
-    """
+    try:
+        verify_token(token)
+    except Exception:
+        await websocket.close(code=4001, reason="Authentication required")
+        return
+
     await websocket.accept()
 
     if task_id not in _connections:

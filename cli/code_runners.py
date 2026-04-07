@@ -59,7 +59,7 @@ class ClaudeCodeRunner(BaseCodeRunner):
 
     name = "claude"
 
-    def __init__(self, auto_approve=True, model=None, max_budget=None, agents=None, active_agent=None, use_mcp=True):
+    def __init__(self, auto_approve=False, model=None, max_budget=None, agents=None, active_agent=None, use_mcp=True):
         self.auto_approve = auto_approve
         self.model = model
         self.max_budget = max_budget
@@ -377,8 +377,9 @@ class CustomRunner(BaseCodeRunner):
             await on_event("runner_started", message=f"Launching {self.command}...")
 
         try:
-            process = await asyncio.create_subprocess_shell(
-                f"{self.command} {args}",
+            cmd_args = [self.command, *args.split()]
+            process = await asyncio.create_subprocess_exec(
+                *cmd_args,
                 cwd=cwd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

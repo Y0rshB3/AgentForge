@@ -1,4 +1,8 @@
-"""File browser API — navegar y editar archivos de repos via Monaco editor."""
+"""File browser API — navegar y editar archivos de repos via Monaco editor.
+
+Path traversal protection: todas las rutas se resuelven y se verifica
+que están contenidas dentro del directorio base del repo.
+"""
 
 import logging
 from pathlib import Path
@@ -9,7 +13,7 @@ from sqlalchemy import select
 
 from agentforge.config import settings
 from agentforge.db.engine import async_session
-from agentforge.db.models.repository import ConnectionType, Repository
+from agentforge.db.models.repository import Repository
 
 router = APIRouter(prefix="/repositories", tags=["file-browser"])
 logger = logging.getLogger(__name__)
@@ -26,10 +30,24 @@ async def _get_repo_path(repo_id: str) -> str:
         repo = result.scalar_one_or_none()
         if not repo:
             raise HTTPException(404, "Repository not found")
-        if repo.connection_type == ConnectionType.LOCAL and repo.local_path:
+        if repo.local_path:
             return repo.local_path
         repo_name = repo.repo_url.rstrip("/").split("/")[-1].replace(".git", "")
         return str(Path(settings.workspace_dir) / repo_name)
+
+
+def _safe_resolve(base: str, user_path: str) -> Path:
+    """Resuelve un path de usuario y verifica que esté dentro del base.
+
+    Previene path traversal (../../etc/passwd).
+    """
+    base_resolved = Path(base).resolve()
+    target = (base_resolved / user_path.lstrip("/")).resolve()
+
+    if not str(target).startswith(str(base_resolved)):
+        raise HTTPException(403, "Path traversal detected: access denied")
+
+    return target
 
 
 class FileEntry(BaseModel):
@@ -53,7 +71,7 @@ class FileSave(BaseModel):
 async def list_files(repo_id: str, path: str = "/"):
     """Lista archivos y carpetas en un path del repo."""
     base = await _get_repo_path(repo_id)
-    target = Path(base) / path.lstrip("/")
+    target = _safe_resolve(base, path)
 
     if not target.exists():
         raise HTTPException(404, f"Path not found: {path}")
@@ -65,7 +83,7 @@ async def list_files(repo_id: str, path: str = "/"):
     for item in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name)):
         if item.name in skip or item.name.startswith("."):
             continue
-        rel = str(item.relative_to(base))
+        rel = str(item.relative_to(Path(base).resolve()))
         entries.append(FileEntry(
             name=item.name,
             path=rel,
@@ -79,7 +97,7 @@ async def list_files(repo_id: str, path: str = "/"):
 async def get_file_content(repo_id: str, path: str):
     """Lee el contenido de un archivo (para Monaco editor)."""
     base = await _get_repo_path(repo_id)
-    target = Path(base) / path.lstrip("/")
+    target = _safe_resolve(base, path)
 
     if not target.exists() or not target.is_file():
         raise HTTPException(404, f"File not found: {path}")
@@ -100,7 +118,7 @@ async def get_file_content(repo_id: str, path: str):
 async def save_file_content(repo_id: str, path: str, payload: FileSave):
     """Guarda cambios a un archivo (desde Monaco editor)."""
     base = await _get_repo_path(repo_id)
-    target = Path(base) / path.lstrip("/")
+    target = _safe_resolve(base, path)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(payload.content, encoding="utf-8")

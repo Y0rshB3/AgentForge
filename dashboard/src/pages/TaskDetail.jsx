@@ -83,7 +83,8 @@ export default function TaskDetail() {
 
   const connectWebSocket = () => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const wsUrl = `${protocol}//${window.location.hostname}:9000/api/v1/ws/tasks/${id}`
+    const token = localStorage.getItem('token') || ''
+    const wsUrl = `${protocol}//${window.location.hostname}:9000/api/v1/ws/tasks/${id}?token=${token}`
 
     try {
       const ws = new WebSocket(wsUrl)

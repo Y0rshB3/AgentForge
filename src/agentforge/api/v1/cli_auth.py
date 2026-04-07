@@ -11,8 +11,11 @@ Flujo:
 import secrets
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from agentforge.auth.deps import require_auth
+from agentforge.auth.jwt import TokenPayload
 
 router = APIRouter(prefix="/cli/auth", tags=["cli-auth"])
 
@@ -79,8 +82,8 @@ async def poll_code(code: str):
 
 
 @router.post("/approve")
-async def approve_code(payload: AuthApprove):
-    """Dashboard aprueba un código de CLI (usuario ya autenticado)."""
+async def approve_code(payload: AuthApprove, user: TokenPayload = Depends(require_auth)):
+    """Dashboard aprueba un código de CLI. Requiere auth — solo un usuario logueado puede aprobar."""
     entry = _pending_codes.get(payload.code)
     if not entry:
         raise HTTPException(404, "Code not found or expired")

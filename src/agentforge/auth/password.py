@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import secrets
 
 
@@ -11,4 +12,4 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed: str) -> bool:
     salt, stored_hash = hashed.split(":", 1)
     computed = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100_000)
-    return computed.hex() == stored_hash
+    return hmac.compare_digest(computed.hex(), stored_hash)

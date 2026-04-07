@@ -1,13 +1,6 @@
 """Terminal WebSocket — PTY remoto para interactuar con workspaces de repositorios.
 
-Permite al usuario:
-1. Abrir una terminal en el workspace de un repo (como OpenCode)
-2. Ejecutar comandos git, tests, builds directamente
-3. Navegar el filesystem del repo clonado
-4. Conectar a repos locales sin clonar
-
-El frontend se conecta a /api/v1/terminal/{repo_id} via WebSocket
-y envía/recibe texto como un terminal real (usando asyncio subprocess).
+Requiere autenticación JWT para ambos endpoints.
 """
 
 import asyncio
@@ -15,9 +8,10 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
+from agentforge.auth.deps import require_auth
+from agentforge.auth.jwt import TokenPayload, verify_token
 from agentforge.config import settings
 from agentforge.db.engine import async_session
 
@@ -25,10 +19,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["terminal"])
 
+# Allowed commands for the REST exec endpoint (whitelist)
+ALLOWED_COMMANDS = {"git status", "git log", "git diff", "git branch", "ls", "pwd", "cat", "head", "tail"}
+
 
 async def _resolve_workspace(repo_id: str) -> str | None:
-    """Resuelve el path del workspace de un repo: local_path o workspace_dir/repo_name."""
-    from agentforge.db.models.repository import ConnectionType, Repository
+    """Resuelve el path del workspace de un repo."""
+    from sqlalchemy import select
+
+    from agentforge.db.models.repository import Repository
 
     async with async_session() as db:
         result = await db.execute(select(Repository).where(Repository.id == repo_id))
@@ -36,7 +35,7 @@ async def _resolve_workspace(repo_id: str) -> str | None:
         if not repo:
             return None
 
-        if repo.connection_type == ConnectionType.LOCAL and repo.local_path:
+        if repo.local_path:
             return repo.local_path
 
         repo_name = repo.repo_url.rstrip("/").split("/")[-1].replace(".git", "")
@@ -44,27 +43,25 @@ async def _resolve_workspace(repo_id: str) -> str | None:
 
 
 @router.websocket("/terminal/{repo_id}")
-async def terminal_websocket(websocket: WebSocket, repo_id: str):
-    """Terminal interactiva via WebSocket.
+async def terminal_websocket(websocket: WebSocket, repo_id: str, token: str = ""):
+    """Terminal interactiva via WebSocket. Requiere JWT token."""
+    # Auth: validate token BEFORE accepting
+    try:
+        payload = verify_token(token)
+    except Exception:
+        await websocket.close(code=4001, reason="Authentication required")
+        return
 
-    Protocolo:
-    - Cliente envía texto (comandos)
-    - Servidor responde con stdout/stderr del comando
-    - Mensaje especial: {"type": "resize", "cols": 80, "rows": 24}
-    """
     await websocket.accept()
 
     workspace = await _resolve_workspace(repo_id)
     if not workspace or not Path(workspace).exists():
         await websocket.send_text(f"\r\n\x1b[31mError: Workspace not found for repo {repo_id[:8]}...\x1b[0m\r\n")
-        await websocket.send_text(f"Path: {workspace}\r\n")
-        await websocket.send_text("Make sure the repo is cloned or has a valid local_path.\r\n")
         await websocket.close()
         return
 
-    logger.info("Terminal opened for repo %s at %s", repo_id[:8], workspace)
+    logger.info("Terminal opened for repo %s by user %s", repo_id[:8], payload.sub[:8])
 
-    # Banner
     await websocket.send_text(
         f"\x1b[36m╔═══════════════════════════════════════════╗\x1b[0m\r\n"
         f"\x1b[36m║\x1b[0m  \x1b[1mAgentForge Terminal\x1b[0m                      \x1b[36m║\x1b[0m\r\n"
@@ -128,18 +125,32 @@ async def terminal_websocket(websocket: WebSocket, repo_id: str):
 
 
 @router.post("/terminal/exec/{repo_id}")
-async def execute_command(repo_id: str, command: str):
-    """Ejecuta un comando simple en el workspace del repo (sin WebSocket).
+async def execute_command(
+    repo_id: str,
+    command: str,
+    user: TokenPayload = Depends(require_auth),
+):
+    """Ejecuta un comando en el workspace. Solo comandos de la whitelist."""
+    # Validate command against whitelist
+    base_cmd = command.strip().split()[0] if command.strip() else ""
 
-    Útil para operaciones rápidas: git status, ls, etc.
-    """
+    if base_cmd not in ("git", "ls", "pwd", "cat", "head", "tail"):
+        return {"error": f"Command not allowed: '{base_cmd}'. Only git, ls, pwd, cat, head, tail are permitted."}
+
     workspace = await _resolve_workspace(repo_id)
     if not workspace or not Path(workspace).exists():
         return {"error": "Workspace not found", "path": workspace}
 
+    # Path containment: ensure workspace is valid
+    resolved = Path(workspace).resolve()
+    if not resolved.exists():
+        return {"error": "Workspace path does not exist"}
+
     try:
-        proc = await asyncio.create_subprocess_shell(
-            command,
+        # Use exec, not shell, to prevent injection
+        args = command.strip().split()
+        proc = await asyncio.create_subprocess_exec(
+            *args,
             cwd=workspace,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -150,7 +161,6 @@ async def execute_command(repo_id: str, command: str):
             "exit_code": proc.returncode,
             "stdout": stdout.decode(errors="replace"),
             "stderr": stderr.decode(errors="replace"),
-            "workspace": workspace,
         }
     except TimeoutError:
-        return {"error": "Command timed out (30s)", "command": command}
+        return {"error": "Command timed out (30s)"}

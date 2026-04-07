@@ -456,8 +456,10 @@ async def _execute_task(ws, task_id: str, title: str, description: str, project_
             }
 
         # Create runner with agents
+        auto_approve = os.environ.get("CODE_RUNNER_AUTO_APPROVE", "true").lower() == "true"
         runner = get_runner(
             runner_type,
+            auto_approve=auto_approve,
             agents=clean_agents if clean_agents else None,
             active_agent=leader_agent,
         )
@@ -992,6 +994,7 @@ def cmd_install_mcp(args):
 
     claude_config_dir.mkdir(parents=True, exist_ok=True)
     mcp_config_file.write_text(json.dumps(mcp_config, indent=2))
+    os.chmod(mcp_config_file, 0o600)
 
     print(f"    Configured in {mcp_config_file}")
     print(f"\n  \033[32m✓\033[0m AgentForge MCP installed!")

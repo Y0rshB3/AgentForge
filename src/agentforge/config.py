@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     # Cifrado
     encryption_key: str = ""
+    jwt_secret_key: str = ""  # Separate from encryption_key; falls back to encryption_key if empty
 
     # App
     app_domain: str = "localhost"

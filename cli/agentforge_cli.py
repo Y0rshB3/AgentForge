@@ -313,9 +313,15 @@ async def _connect_worker(ws_url: str, token: str):
 
                 await recv_loop()
         except Exception as e:
-            if running:
-                print(f"  \033[33m⚠\033[0m  Connection lost: {e}. Reconnecting in 5s...")
-                await asyncio.sleep(5)
+            if not running:
+                break
+            err_str = str(e)
+            if "403" in err_str or "4001" in err_str or "401" in err_str:
+                print(f"\n  \033[31m✗\033[0m Authentication failed (token expired or invalid).")
+                print(f"    Run: agentforge login\n")
+                break
+            print(f"  \033[33m⚠\033[0m  Connection lost: {e}. Reconnecting in 5s...")
+            await asyncio.sleep(5)
 
     # Cleanup any running code runner processes
     try:

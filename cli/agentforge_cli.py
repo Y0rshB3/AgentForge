@@ -463,18 +463,37 @@ async def _execute_task(ws, task_id: str, title: str, description: str, project_
         version = runner.get_version()
         await emit("runner_started", message=f"Using {runner.name} ({version})" + (f" | Agent: {leader_agent}" if leader_agent else ""))
 
-        # Build prompt
+        # Build prompt with structured agent workflow
+        agent_list = ", ".join(agents_config.keys()) if agents_config else "general"
+
         prompt = f"""Task: {title}
 
 Description: {description}
 
-Execute this task in the current repository. Make the necessary code changes,
-create or modify files as needed. If tests exist, run them to verify.
+You are working as a team of agents: [{agent_list}].
+Work step by step. For each phase of work, clearly indicate which agent role you are acting as.
+
+Use this format to report your progress:
+- Start each phase with: "## [AGENT_NAME] - Phase description"
+- When switching roles, announce: "## [NEXT_AGENT] - What this agent will do"
+- When done with a phase: "## [AGENT_NAME] DONE - Summary of what was accomplished"
+
+Example workflow:
+## [leader] - Analyzing task and planning approach
+(analysis here)
+## [backend] - Implementing the API endpoint
+(code changes here)
+## [backend] DONE - Created POST /api/users endpoint
+## [qa] - Writing tests for the new endpoint
+(test code here)
+## [qa] DONE - Added 3 unit tests, all passing
+
+Execute the task now. Make real code changes, modify files as needed.
 Commit your changes with a descriptive message when done."""
 
         # Execute with CodeRunner
-        active = leader_agent or runner.name
-        await emit("agent_started", agent=active, message=f"{active} is working on the task...")
+        active = leader_agent or "leader"
+        await emit("agent_started", agent=active, message=f"{active} is analyzing the task...")
 
         result = await runner.execute(
             prompt=prompt,

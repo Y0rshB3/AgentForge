@@ -35,6 +35,7 @@ export default function TaskDetail() {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
+  const [agentStates, setAgentStates] = useState({}) // {name: {status, message, files}}
   const wsRef = useRef(null)
   const eventsEndRef = useRef(null)
 
@@ -91,6 +92,34 @@ export default function TaskDetail() {
             setTask(prev => prev ? { ...prev, status: 'failed' } : prev)
           } else if (data.type === 'agent_started') {
             setTask(prev => prev ? { ...prev, status: 'in_progress' } : prev)
+            if (data.agent) {
+              setAgentStates(prev => ({
+                ...prev,
+                [data.agent]: { status: 'working', message: data.message || '', files: prev[data.agent]?.files || [] }
+              }))
+            }
+          } else if (data.type === 'agent_completed' && data.agent) {
+            setAgentStates(prev => ({
+              ...prev,
+              [data.agent]: { ...prev[data.agent], status: 'done', message: data.summary || '' }
+            }))
+          } else if (data.type === 'agent_failed' && data.agent) {
+            setAgentStates(prev => ({
+              ...prev,
+              [data.agent]: { ...prev[data.agent], status: 'failed', message: data.error || '' }
+            }))
+          } else if (data.type === 'code_generated' && data.message) {
+            // Track files being modified
+            const file = data.message.replace('Editing: ', '').replace('Creating: ', '')
+            setAgentStates(prev => {
+              const active = Object.entries(prev).find(([, v]) => v.status === 'working')
+              if (active) {
+                const [name, state] = active
+                const files = [...(state.files || []), file].filter((f, i, a) => a.indexOf(f) === i)
+                return { ...prev, [name]: { ...state, files } }
+              }
+              return prev
+            })
           }
 
           // Refresh executions on agent events
@@ -372,22 +401,54 @@ export default function TaskDetail() {
           </div>
 
           <div className="card p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white">Agents ({executions.length})</h3>
-            {executions.length === 0 ? (
-              <p className="text-xs text-gray-600">No agents have executed yet</p>
+            <h3 className="text-sm font-semibold text-white">Agent Team</h3>
+            {Object.keys(agentStates).length === 0 && executions.length === 0 ? (
+              <p className="text-xs text-gray-600">Waiting for agents to activate...</p>
             ) : (
-              executions.map(exec => (
-                <div key={exec.id} className="flex items-center justify-between py-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${
-                      exec.status === 'completed' ? 'bg-emerald-500' :
-                      exec.status === 'failed' ? 'bg-red-500' : 'bg-amber-500 animate-pulse'
-                    }`}></span>
-                    <span className="text-xs text-gray-300 capitalize">{exec.agent_type}</span>
+              <div className="space-y-2">
+                {Object.entries(agentStates).map(([name, state]) => (
+                  <div key={name} className={`p-3 rounded-xl border transition-all ${
+                    state.status === 'working' ? 'bg-violet-500/5 border-violet-500/20' :
+                    state.status === 'done' ? 'bg-emerald-500/5 border-emerald-500/15' :
+                    state.status === 'failed' ? 'bg-red-500/5 border-red-500/15' :
+                    'bg-white/[0.02] border-white/[0.04]'
+                  }`}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className={`w-2 h-2 rounded-full ${
+                        state.status === 'working' ? 'bg-violet-500 animate-pulse' :
+                        state.status === 'done' ? 'bg-emerald-500' :
+                        state.status === 'failed' ? 'bg-red-500' : 'bg-gray-600'
+                      }`}></span>
+                      <span className="text-xs text-white font-medium capitalize">{name}</span>
+                      <span className={`text-[9px] ml-auto ${
+                        state.status === 'working' ? 'text-violet-400' :
+                        state.status === 'done' ? 'text-emerald-400' :
+                        state.status === 'failed' ? 'text-red-400' : 'text-gray-500'
+                      }`}>{state.status}</span>
+                    </div>
+                    {state.message && <p className="text-[10px] text-gray-500 truncate">{state.message}</p>}
+                    {state.files?.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {state.files.map(f => (
+                          <span key={f} className="text-[9px] text-violet-400 bg-violet-500/10 px-1.5 py-0.5 rounded font-mono">{f.split('/').pop()}</span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <span className="text-[10px] text-gray-600">{exec.tokens_used > 0 ? `${exec.tokens_used} tok` : ''}</span>
-                </div>
-              ))
+                ))}
+                {executions.filter(e => !agentStates[e.agent_type]).map(exec => (
+                  <div key={exec.id} className="flex items-center justify-between py-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${
+                        exec.status === 'completed' ? 'bg-emerald-500' :
+                        exec.status === 'failed' ? 'bg-red-500' : 'bg-amber-500'
+                      }`}></span>
+                      <span className="text-xs text-gray-300 capitalize">{exec.agent_type}</span>
+                    </div>
+                    <span className="text-[10px] text-gray-600">{exec.tokens_used > 0 ? `${exec.tokens_used} tok` : ''}</span>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

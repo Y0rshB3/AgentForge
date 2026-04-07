@@ -146,20 +146,43 @@ class ClaudeCodeRunner(BaseCodeRunner):
 
         return result
 
+    def _detect_agent_switch(self, text: str) -> tuple[str | None, str | None, bool]:
+        """Detecta cambios de agente en el output: ## [agent_name] - description."""
+        import re
+        # Match: ## [agent_name] - description  or  ## [agent_name] DONE - summary
+        match = re.match(r'##\s*\[(\w+)\]\s*(DONE)?\s*[-–]\s*(.*)', text.strip())
+        if match:
+            agent = match.group(1).lower()
+            is_done = match.group(2) is not None
+            message = match.group(3).strip()
+            return agent, message, is_done
+        return None, None, False
+
     async def _handle_event(self, event, result, on_event):
         """Procesa un evento stream-json de Claude Code."""
         event_type = event.get("type", "")
 
         if event_type == "assistant":
-            # Mensaje del assistant
             content = event.get("message", {}).get("content", [])
             for block in content if isinstance(content, list) else []:
                 if isinstance(block, dict):
                     if block.get("type") == "text":
                         text = block.get("text", "")
                         result.output += text + "\n"
+
                         if on_event:
-                            await on_event("thinking", message=text[:200])
+                            # Detect agent switches in text
+                            agent, msg, is_done = self._detect_agent_switch(text)
+                            if agent and is_done:
+                                await on_event("agent_completed", agent=agent, summary=msg)
+                            elif agent:
+                                await on_event("agent_started", agent=agent, message=msg)
+                            else:
+                                # Regular thinking output - truncate for dashboard
+                                clean = text.strip()
+                                if clean and len(clean) > 5:
+                                    await on_event("thinking", message=clean[:200])
+
                     elif block.get("type") == "tool_use":
                         tool = block.get("name", "")
                         tool_input = block.get("input", {})

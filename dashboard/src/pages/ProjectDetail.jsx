@@ -322,7 +322,7 @@ export default function ProjectDetail() {
             </div>
           ) : (
             <div className="grid gap-2">
-              {['in_progress', 'pending', 'completed', 'failed'].map(status => {
+              {['in_progress', 'review', 'pending', 'completed', 'failed'].map(status => {
                 const filtered = tasks.filter(t => t.status === status)
                 if (filtered.length === 0) return null
                 return (
@@ -337,6 +337,7 @@ export default function ProjectDetail() {
                           <span className={`w-2.5 h-2.5 rounded-full ${
                             status === 'completed' ? 'bg-emerald-500' :
                             status === 'in_progress' ? 'bg-amber-500 animate-pulse' :
+                            status === 'review' ? 'bg-violet-500' :
                             status === 'failed' ? 'bg-red-500' : 'bg-gray-600'
                           }`}></span>
                           <div>
@@ -349,6 +350,7 @@ export default function ProjectDetail() {
                           <span className={`badge text-[10px] ${
                             status === 'completed' ? 'badge-success' :
                             status === 'in_progress' ? 'badge-warning' :
+                            status === 'review' ? 'badge-info' :
                             status === 'failed' ? 'badge-error' : 'badge-info'
                           }`}>{status}</span>
                         </div>

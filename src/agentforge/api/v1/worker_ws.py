@@ -1,9 +1,5 @@
 """WebSocket endpoint para workers remotos (CLI).
 
-El CLI se conecta aquí como worker. Cuando hay tareas pendientes,
-el API envía la tarea al worker conectado para que la ejecute
-en la máquina local del usuario.
-
 Flujo:
 1. CLI hace: ws://api/ws/worker?token=JWT
 2. API valida token y registra el worker
@@ -14,8 +10,9 @@ Flujo:
 import asyncio
 import json
 import logging
+import time
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from agentforge.auth.jwt import verify_token
 
@@ -23,14 +20,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["worker-ws"])
 
-# Workers conectados: {worker_id: WebSocket}
-_workers: dict[str, WebSocket] = {}
+# Workers conectados: {worker_id: {ws, user_id, connected_at, hostname, status}}
+_workers: dict[str, dict] = {}
 
 
 @router.websocket("/ws/worker")
 async def worker_websocket(websocket: WebSocket, token: str = ""):
     """WebSocket para workers remotos (CLI)."""
-    # Validar token
     try:
         payload = verify_token(token)
         user_id = payload.sub
@@ -40,12 +36,18 @@ async def worker_websocket(websocket: WebSocket, token: str = ""):
 
     await websocket.accept()
     worker_id = f"worker-{user_id[:8]}"
-    _workers[worker_id] = websocket
+    _workers[worker_id] = {
+        "ws": websocket,
+        "user_id": user_id,
+        "connected_at": time.time(),
+        "hostname": "",
+        "status": "idle",
+        "tasks_completed": 0,
+    }
 
     logger.info("Worker connected: %s", worker_id)
 
     try:
-        # Loop: escuchar mensajes del worker y asignar tareas
         while True:
             try:
                 msg = await asyncio.wait_for(websocket.receive_text(), timeout=60)
@@ -54,18 +56,26 @@ async def worker_websocket(websocket: WebSocket, token: str = ""):
                 if data.get("type") == "ping":
                     await websocket.send_text(json.dumps({"type": "pong"}))
 
+                elif data.get("type") == "worker_info":
+                    # CLI envía info de la máquina al conectarse
+                    _workers[worker_id]["hostname"] = data.get("hostname", "")
+
                 elif data.get("type") == "task_result":
                     logger.info("Worker %s completed task: %s", worker_id, data.get("task_id", ""))
-                    # Actualizar DB con resultado
+                    _workers[worker_id]["status"] = "idle"
+                    _workers[worker_id]["tasks_completed"] += 1
                     await _handle_task_result(data)
 
+                elif data.get("type") == "scan_result":
+                    logger.info("Worker %s scan result: %s", worker_id, data.get("success"))
+                    _workers[worker_id]["status"] = "idle"
+
             except TimeoutError:
-                # Enviar heartbeat
                 await websocket.send_text(json.dumps({"type": "heartbeat"}))
 
-                # Buscar tareas pendientes para asignar
                 task = await _get_pending_task()
                 if task:
+                    _workers[worker_id]["status"] = "busy"
                     await websocket.send_text(json.dumps({
                         "type": "task_assigned",
                         "task_id": task["id"],
@@ -81,8 +91,45 @@ async def worker_websocket(websocket: WebSocket, token: str = ""):
         logger.info("Worker disconnected: %s", worker_id)
 
 
+# ─── REST endpoints para gestionar workers ───────────────────────────
+
+@router.get("/workers", tags=["workers"])
+async def list_workers():
+    """Lista workers conectados con su estado."""
+    now = time.time()
+    result = []
+    for wid, info in _workers.items():
+        uptime = int(now - info["connected_at"])
+        hours, remainder = divmod(uptime, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        result.append({
+            "id": wid,
+            "user_id": info["user_id"][:8] + "...",
+            "hostname": info.get("hostname", "unknown"),
+            "status": info["status"],
+            "connected_at": info["connected_at"],
+            "uptime": f"{hours}h {minutes}m {seconds}s",
+            "tasks_completed": info["tasks_completed"],
+        })
+    return result
+
+
+@router.delete("/workers/{worker_id}", tags=["workers"])
+async def disconnect_worker(worker_id: str):
+    """Desconecta un worker remotamente."""
+    info = _workers.get(worker_id)
+    if not info:
+        raise HTTPException(404, "Worker not found")
+    import contextlib
+    with contextlib.suppress(Exception):
+        await info["ws"].close(code=1000, reason="Disconnected by admin")
+    _workers.pop(worker_id, None)
+    return {"message": f"Worker {worker_id} disconnected"}
+
+
+# ─── Helpers ─────────────────────────────────────────────────────────
+
 async def _get_pending_task() -> dict | None:
-    """Busca una tarea pendiente para asignar a un worker."""
     from sqlalchemy import select
 
     from agentforge.db.engine import async_session
@@ -112,7 +159,6 @@ async def _get_pending_task() -> dict | None:
 
 
 async def _handle_task_result(data: dict):
-    """Procesa el resultado de una tarea ejecutada por un worker remoto."""
     from sqlalchemy import select
 
     from agentforge.db.engine import async_session
@@ -137,5 +183,28 @@ async def _handle_task_result(data: dict):
 
 
 def get_connected_workers() -> list[str]:
-    """Retorna IDs de workers conectados."""
     return list(_workers.keys())
+
+
+async def send_to_worker(message: dict) -> bool:
+    """Envía un mensaje al primer worker disponible. Retorna True si se envió."""
+    import json as _json
+
+    for wid, info in _workers.items():
+        if info["status"] == "idle":
+            try:
+                await info["ws"].send_text(_json.dumps(message))
+                info["status"] = "busy"
+                logger.info("Sent %s to worker %s", message.get("type"), wid)
+                return True
+            except Exception:
+                logger.warning("Failed to send to worker %s", wid)
+    # Si ninguno idle, enviar al primero que exista
+    for wid, info in _workers.items():
+        try:
+            await info["ws"].send_text(_json.dumps(message))
+            logger.info("Sent %s to worker %s (busy)", message.get("type"), wid)
+            return True
+        except Exception:
+            logger.warning("Failed to send to worker %s", wid)
+    return False

@@ -23,6 +23,7 @@ const nav = [
   ]},
   { section: 'Settings', items: [
     { to: '/keys', icon: '🔑', label: 'My API Keys' },
+    { to: '/cli', icon: '🖥️', label: 'CLI / Worker' },
   ]},
 ]
 

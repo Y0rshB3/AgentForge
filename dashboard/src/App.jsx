@@ -16,6 +16,10 @@ import AdminModels from './pages/AdminModels'
 import AdminUsers from './pages/AdminUsers'
 import UserKeys from './pages/UserKeys'
 import Teams from './pages/Teams'
+import ProjectDetail from './pages/ProjectDetail'
+import NotFound from './pages/NotFound'
+import CliSetup from './pages/CliSetup'
+import CliAuthorize from './pages/CliAuthorize'
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -46,8 +50,12 @@ export default function App() {
             <Route path="/files" element={<FileBrowser />} />
             <Route path="/keys" element={<UserKeys />} />
             <Route path="/teams" element={<Teams />} />
+            <Route path="/projects/:id" element={<ProjectDetail />} />
+            <Route path="/cli" element={<CliSetup />} />
+            <Route path="/cli/authorize" element={<CliAuthorize />} />
             <Route path="/admin/models" element={<AdminModels />} />
             <Route path="/admin/users" element={<AdminUsers />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
       </div>

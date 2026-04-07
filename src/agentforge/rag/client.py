@@ -3,7 +3,6 @@ import logging
 import chromadb
 
 from agentforge.config import settings
-from agentforge.rag.embeddings import get_embedding_provider
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +24,9 @@ class ChromaManager:
 
     def get_collection(self, project_id: str) -> chromadb.Collection:
         collection_name = f"project_{project_id.replace('-', '_')}"
-        provider = get_embedding_provider()
         return self.client.get_or_create_collection(
             name=collection_name,
-            metadata={"hnsw:space": "cosine", "dimension": provider.dimension},
+            metadata={"hnsw:space": "cosine"},
         )
 
     def delete_collection(self, project_id: str) -> None:

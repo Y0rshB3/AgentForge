@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
-"""AgentForge CLI — conecta tu máquina local al sistema multi-agente.
+"""AgentForge CLI — connect your local machine to the multi-agent system.
 
-Instalación:
-    pip install -e .   (desde el root del proyecto)
-    # o copiar este archivo y ejecutar directamente
+Install:
+    curl -sL http://YOUR_API/api/v1/cli/install-script | bash
 
-Uso:
-    agentforge login                     # Auth OAuth (abre navegador)
-    agentforge connect                   # Conectar como worker local
-    agentforge attach /path/to/repo      # Registrar repo local en un proyecto
-    agentforge status                    # Ver estado de conexión
-    agentforge projects                  # Listar proyectos
-    agentforge repos                     # Listar repos del proyecto activo
-    agentforge exec "git status"         # Ejecutar comando en repo activo
-
-Flujo:
-    1. `agentforge login` → abre browser → OAuth → guarda token en ~/.agentforge/config.json
-    2. `agentforge connect` → WebSocket al API → escucha tareas → ejecuta en local
-    3. Desde la web app, creas tareas → el CLI las ejecuta usando tus repos/SSH keys
+Usage:
+    agentforge login --email you@example.com --password pass
+    agentforge connect
+    agentforge attach /path/to/repo
+    agentforge scan /path/to/repo
+    agentforge status
+    agentforge projects
+    agentforge help
+    agentforge uninstall
 """
 
 import argparse
@@ -26,6 +21,7 @@ import http.server
 import json
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -39,6 +35,68 @@ logger = logging.getLogger("agentforge")
 CONFIG_DIR = Path.home() / ".agentforge"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 DEFAULT_API = "http://localhost:9000"
+VERSION = "0.1.0"
+
+LOGO = """
+  \033[35m╔══════════════════════════════════╗
+  ║\033[0m       \033[1mAgentForge CLI v{version}\033[0m       \033[35m║
+  ╚══════════════════════════════════╝\033[0m
+"""
+
+HELP_TEXT = """
+  \033[1mCOMMANDS\033[0m
+
+    \033[36mlogin\033[0m                  Authenticate with your AgentForge server
+      --email EMAIL          Login with email/password
+      --password PASS        Password (prompted if omitted)
+      --api-url URL          API server URL (default: {api})
+
+    \033[36mconnect\033[0m                Connect as local worker (listens for tasks)
+                             Your machine becomes an execution node.
+                             The server sends tasks, you execute locally.
+
+    \033[36mattach\033[0m PATH            Register a local git repo to a project
+      --name NAME            Custom repo name (default: directory name)
+      --project-id ID        Project UUID (prompted if omitted)
+
+    \033[36mscan\033[0m PATH              Index a local repo for RAG search
+                             Scans code files, creates embeddings for AI context.
+
+    \033[36mstatus\033[0m                 Show connection status and config
+    \033[36mprojects\033[0m               List all projects and their repos
+    \033[36mexec\033[0m COMMAND           Run a shell command in current directory
+    \033[36muninstall\033[0m              Remove AgentForge CLI from your machine
+    \033[36mhelp\033[0m                   Show this help message
+
+  \033[1mEXAMPLES\033[0m
+
+    # First time setup
+    \033[90m$\033[0m agentforge login --email dev@mycompany.com --password s3cret
+    \033[90m$\033[0m agentforge attach ~/projects/my-app
+    \033[90m$\033[0m agentforge connect
+
+    # Register and scan a repo
+    \033[90m$\033[0m agentforge attach ~/projects/backend --name backend-api
+    \033[90m$\033[0m agentforge scan ~/projects/backend
+
+    # Check what's going on
+    \033[90m$\033[0m agentforge status
+    \033[90m$\033[0m agentforge projects
+
+  \033[1mHOW IT WORKS\033[0m
+
+    1. \033[36mlogin\033[0m     → authenticates and saves token locally
+    2. \033[36mattach\033[0m    → registers your local repo in a project
+    3. \033[36mconnect\033[0m   → opens WebSocket to the server
+    4. Server sends tasks → CLI executes locally using your repos/SSH keys
+    5. Results are sent back → visible in the dashboard
+
+  \033[1mFILES\033[0m
+
+    ~/.agentforge/config.json    Auth token and API URL
+    ~/.agentforge/bin/agentforge CLI binary
+
+"""
 
 
 # ─── Config Management ───────────────────────────────────────────────
@@ -88,14 +146,30 @@ def api_post(path: str, data: dict | None = None) -> dict:
         return json.loads(resp.read())
 
 
+def api_get_raw(base_url: str, path: str) -> dict:
+    """GET sin token (para auth flow)."""
+    import urllib.request
+    req = urllib.request.Request(f"{base_url}/api/v1{path}", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read())
+
+
+def api_post_raw(base_url: str, path: str, data: dict) -> dict:
+    """POST sin token (para auth flow)."""
+    import urllib.request
+    body = json.dumps(data).encode()
+    req = urllib.request.Request(f"{base_url}/api/v1{path}", data=body, headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read())
+
+
 # ─── LOGIN ────────────────────────────────────────────────────────────
 
 def cmd_login(args):
-    """Login via OAuth (abre browser) o email/password."""
+    """Authenticate with AgentForge."""
     api_url = args.api_url or DEFAULT_API
 
     if args.email:
-        # Login por email/password
         password = args.password or input("Password: ")
         import urllib.request
         body = json.dumps({"email": args.email, "password": password}).encode()
@@ -109,87 +183,93 @@ def cmd_login(args):
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read())
             save_config({"api_url": api_url, "token": data["access_token"], "user_id": data["user_id"], "role": data["role"]})
-            print(f"\033[32m✓\033[0m Logged in as {args.email} (role: {data['role']})")
-            print(f"  Token saved to {CONFIG_FILE}")
+            print(f"\n  \033[32m✓\033[0m Logged in as \033[1m{args.email}\033[0m (role: {data['role']})")
+            print(f"    Token saved to {CONFIG_FILE}\n")
         except Exception as e:
-            print(f"\033[31m✗\033[0m Login failed: {e}")
+            print(f"\n  \033[31m✗\033[0m Login failed: {e}\n")
             sys.exit(1)
         return
 
-    # OAuth flow: abre browser → callback a localhost → captura token
-    print(f"\033[36m⟳\033[0m Opening browser for OAuth login...")
-    print(f"  API: {api_url}")
+    # Device-flow: pide código → abre dashboard → usuario aprueba → CLI recibe token
+    print(f"\n  \033[36m⟳\033[0m Requesting authorization code...")
 
-    # Servidor local temporal para capturar el OAuth callback
-    token_result = {"token": None}
-
-    class OAuthHandler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            query = urllib.parse.urlparse(self.path).query
-            params = urllib.parse.parse_qs(query)
-            if "token" in params:
-                token_result["token"] = params["token"][0]
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(b"""<html><body style="background:#0a0a0f;color:#a78bfa;font-family:Inter,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                <div style="text-align:center"><h1>AgentForge</h1><p style="color:#22c55e">Login successful! You can close this tab.</p></div></body></html>""")
-            else:
-                self.send_response(400)
-                self.end_headers()
-
-        def log_message(self, format, *args):
-            pass  # Silenciar logs HTTP
-
-    server = http.server.HTTPServer(("localhost", 9876), OAuthHandler)
-    thread = threading.Thread(target=server.handle_request, daemon=True)
-    thread.start()
-
-    # Abrir browser para OAuth
-    oauth_url = f"{api_url}/api/v1/auth/oauth/github?redirect_uri=http://localhost:9876/callback"
-    webbrowser.open(oauth_url)
-
-    print("  Waiting for OAuth callback...")
-    thread.join(timeout=120)
-    server.server_close()
-
-    if token_result["token"]:
-        save_config({"api_url": api_url, "token": token_result["token"]})
-        print(f"\033[32m✓\033[0m OAuth login successful!")
-        print(f"  Token saved to {CONFIG_FILE}")
-    else:
-        print(f"\033[31m✗\033[0m OAuth timeout or failed")
-        print(f"  You can login with email instead: agentforge login --email you@example.com")
+    try:
+        code_data = api_post_raw(api_url, "/cli/auth/request", {})
+    except Exception as e:
+        print(f"\n  \033[31m✗\033[0m Could not reach API: {e}")
+        print(f"    Try: agentforge login --email you@example.com\n")
         sys.exit(1)
+
+    code = code_data["code"]
+    expires = code_data.get("expires_in", 300)
+
+    # Detectar dashboard URL (reemplazar puerto API por dashboard)
+    dashboard_url = api_url.replace(":9000", ":3001").replace(":8080", ":3001")
+    authorize_url = f"{dashboard_url}/cli/authorize?code={code}"
+
+    print(f"\n  Your authorization code is:\n")
+    print(f"    \033[1;36m  {code}  \033[0m\n")
+    print(f"  Opening AgentForge dashboard to authorize...")
+    print(f"  If browser doesn't open, go to:\n")
+    print(f"    \033[4m{authorize_url}\033[0m\n")
+
+    webbrowser.open(authorize_url)
+
+    print(f"  Waiting for approval (expires in {expires}s)...")
+
+    # Polling
+    import time
+    start = time.time()
+    while time.time() - start < expires:
+        time.sleep(2)
+        try:
+            result = api_get_raw(api_url, f"/cli/auth/poll?code={code}")
+            if result.get("status") == "approved":
+                save_config({
+                    "api_url": api_url,
+                    "token": result["token"],
+                    "user_id": result.get("user_id", ""),
+                    "role": result.get("role", ""),
+                })
+                print(f"\n  \033[32m✓\033[0m Login approved! (role: {result.get('role', 'user')})")
+                print(f"    Token saved to {CONFIG_FILE}\n")
+                return
+        except Exception:
+            pass
+        sys.stdout.write(".")
+        sys.stdout.flush()
+
+    print(f"\n\n  \033[31m✗\033[0m Authorization timed out.")
+    print(f"    Try: agentforge login --email you@example.com\n")
+    sys.exit(1)
 
 
 # ─── CONNECT ──────────────────────────────────────────────────────────
 
 def cmd_connect(args):
-    """Conectar como worker local — escucha tareas del API y ejecuta en tu máquina."""
+    """Connect as local worker — listen for tasks from the server."""
     token = get_token()
     if not token:
-        print("\033[31m✗\033[0m Not logged in. Run: agentforge login")
+        print("\n  \033[31m✗\033[0m Not logged in. Run: agentforge login\n")
         sys.exit(1)
 
     api_url = get_api_url()
     ws_url = api_url.replace("http://", "ws://").replace("https://", "wss://")
 
-    print(f"\033[36m⟳\033[0m Connecting to AgentForge...")
-    print(f"  API:    {api_url}")
-    print(f"  Worker: local machine")
-    print(f"  Press Ctrl+C to disconnect\n")
+    print(LOGO.format(version=VERSION))
+    print(f"    API:    {api_url}")
+    print(f"    Mode:   Local Worker")
+    print(f"    Press Ctrl+C to disconnect\n")
 
     asyncio.run(_connect_worker(ws_url, token))
 
 
 async def _connect_worker(ws_url: str, token: str):
-    """Worker loop: conecta via WebSocket, recibe tareas, ejecuta localmente."""
     try:
         import websockets
     except ImportError:
-        # Fallback: polling HTTP
-        print("  \033[33m⚠\033[0m websockets not installed, using HTTP polling")
+        print("    \033[33m⚠\033[0m websockets not installed. Run: pip install websockets")
+        print("    Falling back to HTTP polling...\n")
         await _poll_worker(token)
         return
 
@@ -199,7 +279,7 @@ async def _connect_worker(ws_url: str, token: str):
     def handle_signal(sig, frame):
         nonlocal running
         running = False
-        print("\n\033[33m⏹\033[0m  Disconnecting...")
+        print("\n  \033[33m⏹\033[0m  Disconnecting...")
 
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
@@ -207,29 +287,27 @@ async def _connect_worker(ws_url: str, token: str):
     while running:
         try:
             async with websockets.connect(url) as ws:
-                print(f"\033[32m✓\033[0m Connected as local worker")
-                print(f"  Listening for tasks...\n")
+                print(f"  \033[32m✓\033[0m Connected as local worker")
+                print(f"    Listening for tasks...\n")
 
                 while running:
                     try:
                         msg = await asyncio.wait_for(ws.recv(), timeout=30)
                         data = json.loads(msg)
-                        await _handle_task_message(data)
+                        await _handle_task_message(data, ws)
                     except asyncio.TimeoutError:
-                        # Heartbeat
                         await ws.send(json.dumps({"type": "ping"}))
-                    except websockets.ConnectionClosed:
+                    except Exception:
                         break
         except Exception as e:
             if running:
-                print(f"\033[33m⚠\033[0m  Connection lost: {e}. Reconnecting in 5s...")
+                print(f"  \033[33m⚠\033[0m  Connection lost: {e}. Reconnecting in 5s...")
                 await asyncio.sleep(5)
 
-    print("\033[32m✓\033[0m Disconnected")
+    print("  \033[32m✓\033[0m Disconnected\n")
 
 
 async def _poll_worker(token: str):
-    """Fallback: polling HTTP cada 5 segundos para buscar tareas pendientes."""
     running = True
 
     def handle_signal(sig, frame):
@@ -238,62 +316,100 @@ async def _poll_worker(token: str):
 
     signal.signal(signal.SIGINT, handle_signal)
 
-    print(f"\033[32m✓\033[0m Connected (HTTP polling mode)")
-    print(f"  Checking for tasks every 5s...\n")
+    print(f"  \033[32m✓\033[0m Connected (HTTP polling mode)")
+    print(f"    Checking for tasks every 5s...\n")
 
     while running:
         try:
             tasks = api_get("/tasks/?status=pending")
             for task in tasks:
-                print(f"\033[36m→\033[0m Task found: {task['title']}")
-                # En producción, aquí se ejecutaría el Leader graph localmente
+                print(f"  \033[36m→\033[0m Task: {task['title']}")
         except Exception:
             pass
         await asyncio.sleep(5)
 
 
-async def _handle_task_message(data: dict):
-    """Procesa un mensaje de tarea recibido del API."""
+async def _handle_task_message(data: dict, ws=None):
     msg_type = data.get("type", "")
 
     if msg_type == "task_assigned":
         task_id = data.get("task_id", "")
         title = data.get("title", "")
-        print(f"\033[36m→\033[0m Task assigned: {title} ({task_id[:8]}...)")
-        print(f"  Executing locally...")
+        print(f"  \033[36m→\033[0m Task assigned: \033[1m{title}\033[0m ({task_id[:8]}...)")
+        print(f"    Executing locally...")
+
+    elif msg_type == "scan_request":
+        repo_path = data.get("local_path", "")
+        repo_id = data.get("repo_id", "")
+        print(f"  \033[36m📡\033[0m Scan requested: {repo_path}")
+        if os.path.exists(repo_path):
+            print(f"    Scanning files...")
+            count = _scan_local(repo_path)
+            print(f"    \033[32m✓\033[0m Scanned {count} files")
+            if ws:
+                await ws.send(json.dumps({
+                    "type": "scan_result",
+                    "repo_id": repo_id,
+                    "file_count": count,
+                    "success": True,
+                }))
+        else:
+            print(f"    \033[31m✗\033[0m Path not found: {repo_path}")
+            if ws:
+                await ws.send(json.dumps({
+                    "type": "scan_result",
+                    "repo_id": repo_id,
+                    "success": False,
+                    "error": f"Path not found: {repo_path}",
+                }))
 
     elif msg_type == "agent_started":
-        print(f"  \033[33m⟳\033[0m Agent {data.get('agent', '')} started: {data.get('title', '')}")
+        print(f"    \033[33m⟳\033[0m Agent {data.get('agent', '')} started")
 
     elif msg_type == "agent_completed":
-        print(f"  \033[32m✓\033[0m Agent {data.get('agent', '')} done: {data.get('summary', '')}")
+        print(f"    \033[32m✓\033[0m Agent {data.get('agent', '')} done: {data.get('summary', '')}")
 
     elif msg_type == "pr_created":
-        print(f"  \033[35m⬆\033[0m PR created: {data.get('pr_url', '')}")
+        print(f"    \033[35m⬆\033[0m PR: {data.get('pr_url', '')}")
 
-    elif msg_type == "ping":
+    elif msg_type in ("pong", "heartbeat", "ping"):
         pass
+
+
+def _scan_local(path: str) -> int:
+    """Scan local files and count indexable files."""
+    SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+    EXTENSIONS = {".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs", ".rb", ".php",
+                  ".c", ".cpp", ".h", ".cs", ".swift", ".kt", ".scala", ".vue", ".svelte",
+                  ".md", ".yaml", ".yml", ".toml", ".json", ".sql", ".sh", ".dockerfile"}
+    count = 0
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d not in SKIP]
+        for f in files:
+            ext = os.path.splitext(f)[1].lower()
+            if ext in EXTENSIONS:
+                count += 1
+    return count
 
 
 # ─── ATTACH ───────────────────────────────────────────────────────────
 
 def cmd_attach(args):
-    """Registrar un repo local en un proyecto de AgentForge."""
+    """Register a local git repo to a project."""
     token = get_token()
     if not token:
-        print("\033[31m✗\033[0m Not logged in. Run: agentforge login")
+        print("\n  \033[31m✗\033[0m Not logged in. Run: agentforge login\n")
         sys.exit(1)
 
     local_path = os.path.abspath(args.path)
     if not os.path.exists(local_path):
-        print(f"\033[31m✗\033[0m Path not found: {local_path}")
+        print(f"\n  \033[31m✗\033[0m Path not found: {local_path}\n")
         sys.exit(1)
 
     if not os.path.exists(os.path.join(local_path, ".git")):
-        print(f"\033[31m✗\033[0m Not a git repo: {local_path}")
+        print(f"\n  \033[31m✗\033[0m Not a git repo: {local_path}\n")
         sys.exit(1)
 
-    # Detectar nombre del repo y remote URL
     try:
         result = subprocess.run(["git", "remote", "get-url", "origin"], cwd=local_path, capture_output=True, text=True)
         remote_url = result.stdout.strip() if result.returncode == 0 else local_path
@@ -308,50 +424,42 @@ def cmd_attach(args):
 
     repo_name = args.name or os.path.basename(local_path)
 
-    # Detectar connection type
+    # Attach siempre es local — el repo está en tu máquina
     connection_type = "local"
-    if remote_url.startswith("git@"):
-        connection_type = "ssh"
-    elif remote_url.startswith("https://"):
-        connection_type = "https"
 
-    # Detectar platform
     platform = "github"
     if "gitlab" in remote_url:
         platform = "gitlab"
     elif "bitbucket" in remote_url:
         platform = "bitbucket"
 
-    print(f"\033[36m⟳\033[0m Attaching repo...")
-    print(f"  Path:     {local_path}")
-    print(f"  Remote:   {remote_url}")
-    print(f"  Branch:   {branch}")
-    print(f"  Type:     {connection_type}")
-    print(f"  Platform: {platform}")
+    print(f"\n  \033[36m⟳\033[0m Attaching repo...")
+    print(f"    Path:     {local_path}")
+    print(f"    Remote:   {remote_url}")
+    print(f"    Branch:   {branch}")
+    print(f"    Type:     {connection_type}")
 
     if not args.project_id:
-        # Listar proyectos para elegir
         projects = api_get("/projects/")
         if not projects:
-            print(f"\n\033[33m⚠\033[0m  No projects found. Create one first in the dashboard.")
+            print(f"\n  \033[33m⚠\033[0m  No projects found. Create one in the dashboard.\n")
             sys.exit(1)
 
-        print(f"\n  Available projects:")
+        print(f"\n    Available projects:")
         for i, p in enumerate(projects):
             repos_count = len(p.get("repositories", []))
-            print(f"    [{i+1}] {p['name']} ({repos_count} repos)")
+            print(f"      [{i+1}] {p['name']} ({repos_count} repos)")
 
-        choice = input(f"\n  Select project [1-{len(projects)}]: ").strip()
+        choice = input(f"\n    Select project [1-{len(projects)}]: ").strip()
         try:
             project = projects[int(choice) - 1]
         except (ValueError, IndexError):
-            print("\033[31m✗\033[0m Invalid choice")
+            print("  \033[31m✗\033[0m Invalid choice")
             sys.exit(1)
         project_id = project["id"]
     else:
         project_id = args.project_id
 
-    # Registrar repo
     data = api_post("/repositories/", {
         "project_id": project_id,
         "name": repo_name,
@@ -362,72 +470,159 @@ def cmd_attach(args):
         "local_path": local_path,
     })
 
-    print(f"\n\033[32m✓\033[0m Repo attached: {data['name']} ({data['id'][:8]}...)")
-    print(f"  Project: {project_id[:8]}...")
-    print(f"  You can now create tasks for this repo in the dashboard.")
+    print(f"\n  \033[32m✓\033[0m Repo attached: \033[1m{data['name']}\033[0m ({data['id'][:8]}...)")
+    print(f"    Project: {project_id[:8]}...")
+    print(f"\n    Next: run '\033[36magentforge scan {local_path}\033[0m' to index for AI context.\n")
+
+
+# ─── SCAN ────────────────────────────────────────────────────────────
+
+def cmd_scan(args):
+    """Scan a local repo and index files for RAG."""
+    token = get_token()
+    if not token:
+        print("\n  \033[31m✗\033[0m Not logged in. Run: agentforge login\n")
+        sys.exit(1)
+
+    local_path = os.path.abspath(args.path)
+    if not os.path.exists(local_path):
+        print(f"\n  \033[31m✗\033[0m Path not found: {local_path}\n")
+        sys.exit(1)
+
+    print(f"\n  \033[36m📡\033[0m Scanning: {local_path}")
+
+    count = _scan_local(local_path)
+    print(f"  \033[32m✓\033[0m Found {count} indexable files")
+
+    # Buscar el repo en los proyectos para hacer el scan via API
+    try:
+        projects = api_get("/projects/")
+        for p in projects:
+            for r in p.get("repositories", []):
+                if r.get("local_path") == local_path or r.get("name") == os.path.basename(local_path):
+                    print(f"    Triggering RAG indexing for repo {r['name']}...")
+                    result = api_post(f"/repositories/{r['id']}/scan?incremental=false")
+                    print(f"    \033[32m✓\033[0m {result.get('message', 'Scan started')}")
+                    print()
+                    return
+        print(f"    \033[33m⚠\033[0m Repo not linked to any project. Run: agentforge attach {local_path}\n")
+    except Exception as e:
+        print(f"    \033[31m✗\033[0m Error: {e}\n")
 
 
 # ─── STATUS ───────────────────────────────────────────────────────────
 
 def cmd_status(args):
-    """Mostrar estado de la conexión."""
+    """Show connection status."""
     config = load_config()
 
+    print(LOGO.format(version=VERSION))
+
     if not config.get("token"):
-        print("\033[31m✗\033[0m Not logged in")
-        print("  Run: agentforge login")
+        print("  \033[31m✗\033[0m Not logged in")
+        print("    Run: agentforge login --email you@example.com --password pass\n")
         return
 
     api_url = config.get("api_url", DEFAULT_API)
-    print(f"\033[32m✓\033[0m Logged in")
-    print(f"  API:   {api_url}")
-    print(f"  Role:  {config.get('role', 'unknown')}")
-    print(f"  Token: {CONFIG_FILE}")
+    print(f"  \033[32m✓\033[0m Logged in")
+    print(f"    API:    {api_url}")
+    print(f"    Role:   {config.get('role', 'unknown')}")
+    print(f"    Config: {CONFIG_FILE}")
 
     try:
         health = api_get("/health")
-        print(f"  API:   \033[32monline\033[0m (v{health.get('version', '?')})")
+        print(f"    Server: \033[32monline\033[0m (v{health.get('version', '?')})")
     except Exception:
-        print(f"  API:   \033[31moffline\033[0m")
+        print(f"    Server: \033[31moffline\033[0m")
+
+    try:
+        cli_info = api_get("/cli/info")
+        wc = cli_info.get("worker_count", 0)
+        print(f"    Workers: {wc} connected")
+    except Exception:
+        pass
+
+    print()
 
 
 # ─── PROJECTS ─────────────────────────────────────────────────────────
 
 def cmd_projects(args):
-    """Listar proyectos."""
+    """List all projects and repos."""
     if not get_token():
-        print("\033[31m✗\033[0m Not logged in. Run: agentforge login")
+        print("\n  \033[31m✗\033[0m Not logged in. Run: agentforge login\n")
         sys.exit(1)
 
     projects = api_get("/projects/")
     if not projects:
-        print("No projects found.")
+        print("\n  No projects found.\n")
         return
 
+    print()
     for p in projects:
         repos = p.get("repositories", [])
-        print(f"\n\033[1m{p['name']}\033[0m  ({p['id'][:8]}...)")
+        print(f"  \033[1m{p['name']}\033[0m  \033[90m({p['id'][:8]}...)\033[0m")
         if p.get("description"):
-            print(f"  {p['description']}")
+            print(f"    {p['description']}")
         if repos:
             for r in repos:
                 icon = {"local": "📂", "ssh": "🔑", "https": "🔗"}.get(r.get("connection_type", ""), "📁")
-                rag = "\033[32m●\033[0m" if r.get("rag_indexed") else "\033[33m○\033[0m"
-                print(f"  {icon} {r['name']} — {r['repo_url'][:50]} {rag}")
+                rag = "\033[32m● indexed\033[0m" if r.get("rag_indexed") else "\033[33m○ not indexed\033[0m"
+                print(f"    {icon} {r['name']} — {r['repo_url'][:50]} {rag}")
         else:
-            print(f"  (no repos — use: agentforge attach /path/to/repo)")
+            print(f"    \033[90m(no repos — use: agentforge attach /path/to/repo)\033[0m")
+        print()
 
 
 # ─── EXEC ─────────────────────────────────────────────────────────────
 
 def cmd_exec(args):
-    """Ejecutar un comando en el directorio actual (debe ser un repo registrado)."""
+    """Run a command in current directory."""
     cwd = os.getcwd()
     command = " ".join(args.command)
-
-    print(f"\033[36m$\033[0m {command}")
+    print(f"  \033[36m$\033[0m {command}")
     result = subprocess.run(command, shell=True, cwd=cwd)
     sys.exit(result.returncode)
+
+
+# ─── UNINSTALL ────────────────────────────────────────────────────────
+
+def cmd_uninstall(args):
+    """Remove AgentForge CLI."""
+    print(f"\n  \033[33m⚠\033[0m  This will remove the AgentForge CLI from your machine.")
+    confirm = input("    Continue? [y/N]: ").strip().lower()
+    if confirm != "y":
+        print("    Cancelled.\n")
+        return
+
+    bin_dir = CONFIG_DIR / "bin"
+    if bin_dir.exists():
+        shutil.rmtree(bin_dir)
+        print(f"  \033[32m✓\033[0m Removed {bin_dir}")
+
+    if CONFIG_FILE.exists():
+        CONFIG_FILE.unlink()
+        print(f"  \033[32m✓\033[0m Removed {CONFIG_FILE}")
+
+    # Limpiar PATH de shell rc
+    for rc in [Path.home() / ".zshrc", Path.home() / ".bashrc"]:
+        if rc.exists():
+            lines = rc.read_text().splitlines()
+            cleaned = [l for l in lines if ".agentforge/bin" not in l and "# AgentForge CLI" not in l]
+            if len(cleaned) != len(lines):
+                rc.write_text("\n".join(cleaned) + "\n")
+                print(f"  \033[32m✓\033[0m Cleaned PATH from {rc}")
+
+    print(f"\n  \033[32m✓\033[0m AgentForge CLI uninstalled.")
+    print(f"    Directory ~/.agentforge/ preserved. Remove manually if needed.\n")
+
+
+# ─── HELP ─────────────────────────────────────────────────────────────
+
+def cmd_help(args=None):
+    """Show help with examples."""
+    print(LOGO.format(version=VERSION))
+    print(HELP_TEXT.format(api=get_api_url()))
 
 
 # ─── MAIN ─────────────────────────────────────────────────────────────
@@ -436,24 +631,30 @@ def main():
     parser = argparse.ArgumentParser(
         prog="agentforge",
         description="AgentForge CLI — connect your local machine to the multi-agent system",
+        add_help=False,
     )
     parser.add_argument("--verbose", "-v", action="store_true")
+    parser.add_argument("--version", action="version", version=f"agentforge {VERSION}")
     sub = parser.add_subparsers(dest="command")
 
     # login
     login_p = sub.add_parser("login", help="Authenticate with AgentForge")
-    login_p.add_argument("--api-url", default=None, help=f"API URL (default: {DEFAULT_API})")
-    login_p.add_argument("--email", help="Login with email instead of OAuth")
-    login_p.add_argument("--password", help="Password (prompted if not given)")
+    login_p.add_argument("--api-url", default=None)
+    login_p.add_argument("--email", help="Login with email")
+    login_p.add_argument("--password", help="Password")
 
     # connect
-    sub.add_parser("connect", help="Connect as local worker (listen for tasks)")
+    sub.add_parser("connect", help="Connect as local worker")
 
     # attach
     attach_p = sub.add_parser("attach", help="Register a local repo to a project")
     attach_p.add_argument("path", help="Path to local git repo")
-    attach_p.add_argument("--name", help="Repo name (default: directory name)")
-    attach_p.add_argument("--project-id", help="Project ID (prompted if not given)")
+    attach_p.add_argument("--name", help="Repo name")
+    attach_p.add_argument("--project-id", help="Project UUID")
+
+    # scan
+    scan_p = sub.add_parser("scan", help="Scan and index a local repo")
+    scan_p.add_argument("path", help="Path to local git repo")
 
     # status
     sub.add_parser("status", help="Show connection status")
@@ -462,8 +663,14 @@ def main():
     sub.add_parser("projects", help="List projects and repos")
 
     # exec
-    exec_p = sub.add_parser("exec", help="Run command in current directory")
-    exec_p.add_argument("command", nargs="+", help="Command to execute")
+    exec_p = sub.add_parser("exec", help="Run command")
+    exec_p.add_argument("command", nargs="+")
+
+    # uninstall
+    sub.add_parser("uninstall", help="Remove CLI from your machine")
+
+    # help
+    sub.add_parser("help", help="Show detailed help")
 
     args = parser.parse_args()
 
@@ -474,15 +681,18 @@ def main():
         "login": cmd_login,
         "connect": cmd_connect,
         "attach": cmd_attach,
+        "scan": cmd_scan,
         "status": cmd_status,
         "projects": cmd_projects,
         "exec": cmd_exec,
+        "uninstall": cmd_uninstall,
+        "help": cmd_help,
     }
 
     if args.command in commands:
         commands[args.command](args)
     else:
-        parser.print_help()
+        cmd_help()
 
 
 if __name__ == "__main__":

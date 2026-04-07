@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useApi } from '../hooks/useApi'
 
@@ -28,7 +29,7 @@ export default function Projects() {
   }
 
   const saveEdit = async (id) => {
-    // For now we recreate — in production would be a PUT endpoint
+    await api.updateProject(id, { name: editName, description: editDesc })
     setEditingId(null); refetch()
   }
 
@@ -147,9 +148,9 @@ export default function Projects() {
                       <span>🔗 {repos.filter(r => r.connection_type === 'https').length}</span>
                       <span>🔑 {repos.filter(r => r.connection_type === 'ssh').length}</span>
                     </div>
-                    <a href={`/projects/${p.id}`} className="text-xs text-violet-400 hover:text-violet-300 font-medium">
+                    <Link to={`/projects/${p.id}`} className="text-xs text-violet-400 hover:text-violet-300 font-medium">
                       Open →
-                    </a>
+                    </Link>
                   </div>
                 </>
               )}

@@ -37,11 +37,24 @@ class Settings(BaseSettings):
     encryption_key: str = ""
 
     # App
+    app_domain: str = "localhost"
     api_host: str = "0.0.0.0"
-    api_port: int = 8080
-    api_base_url: str = "http://localhost:8080"
+    api_port: int = 9000
+    dashboard_port: int = 3001
     debug: bool = False
     workspace_dir: str = "./workspaces"
+
+    @property
+    def api_base_url(self) -> str:
+        if self.app_domain in ("localhost", "127.0.0.1"):
+            return f"http://{self.app_domain}:{self.api_port}"
+        return f"https://{self.app_domain}"
+
+    @property
+    def dashboard_url(self) -> str:
+        if self.app_domain in ("localhost", "127.0.0.1"):
+            return f"http://{self.app_domain}:{self.dashboard_port}"
+        return f"https://{self.app_domain}"
 
 
 settings = Settings()

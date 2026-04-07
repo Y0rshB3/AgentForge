@@ -101,7 +101,7 @@ async def _run_repo_scan(repo_id: str, scan_path: str, since_timestamp: float | 
         if repo:
             repo.rag_indexed = True
             repo.rag_collection_name = f"repo_{repo_id.replace('-', '_')}"
-            repo.last_scan_at = datetime.datetime.now(datetime.UTC)
+            repo.last_scan_at = datetime.datetime.now()
             await db.commit()
 
 
@@ -112,18 +112,52 @@ async def scan_repository(
     incremental: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
+    import os
+
+    from agentforge.api.v1.worker_ws import get_connected_workers
+
     result = await db.execute(select(Repository).where(Repository.id == repo_id))
     repo = result.scalar_one_or_none()
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found")
 
-    # Determinar path del scan
-    if repo.connection_type == ConnectionType.LOCAL and repo.local_path:
+    # Determinar path del scan: local_path tiene prioridad
+    if repo.local_path:
         scan_path = repo.local_path
     else:
         from agentforge.config import settings
         repo_name = repo.repo_url.rstrip("/").split("/")[-1].replace(".git", "")
         scan_path = f"{settings.workspace_dir}/{repo_name}"
+
+    # Repos locales SIEMPRE requieren un worker conectado
+    # El server nunca lee el filesystem directo por seguridad
+    if repo.local_path or repo.connection_type == ConnectionType.LOCAL:
+        workers = get_connected_workers()
+        if not workers:
+            raise HTTPException(
+                status_code=400,
+                detail="No worker connected. Local repos require a worker to scan. "
+                "Run 'agentforge connect' on the machine where the repo is located.",
+            )
+        # Delegar scan al worker via WebSocket
+        from agentforge.api.v1.worker_ws import send_to_worker
+        sent = await send_to_worker({
+            "type": "scan_request",
+            "repo_id": str(repo.id),
+            "local_path": scan_path,
+            "incremental": incremental,
+        })
+        if not sent:
+            raise HTTPException(status_code=503, detail="Failed to send scan request to worker. Try again.")
+        return {"message": "Scan delegated to worker", "repo_id": str(repo.id)}
+
+    # Repos remotos (SSH/HTTPS) — el server los clona en workspaces/
+    if not os.path.exists(scan_path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Repository not cloned at '{scan_path}'. "
+            "The server needs to clone it first.",
+        )
 
     since = repo.last_scan_at.timestamp() if incremental and repo.last_scan_at else None
 

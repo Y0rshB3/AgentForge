@@ -10,27 +10,27 @@ logger = logging.getLogger(__name__)
 # Configuraciones sugeridas por agente (pueden override via API/dashboard)
 DEFAULT_AGENT_CONFIGS = {
     "leader": ModelConfig(
-        model_id="anthropic/claude-sonnet-4-20250514",
+        model_id="anthropic/claude-opus-4-6",
         temperature=0.3,
         max_tokens=4096,
     ),
     "backend": ModelConfig(
-        model_id="anthropic/claude-sonnet-4-20250514",
+        model_id="anthropic/claude-opus-4-6",
         temperature=0.2,
         max_tokens=8192,
     ),
     "frontend": ModelConfig(
-        model_id="anthropic/claude-sonnet-4-20250514",
+        model_id="anthropic/claude-opus-4-6",
         temperature=0.3,
         max_tokens=8192,
     ),
     "qa": ModelConfig(
-        model_id="anthropic/claude-sonnet-4-20250514",
+        model_id="anthropic/claude-opus-4-6",
         temperature=0.1,
         max_tokens=4096,
     ),
     "auditor": ModelConfig(
-        model_id="anthropic/claude-sonnet-4-20250514",
+        model_id="anthropic/claude-opus-4-6",
         temperature=0.1,
         max_tokens=4096,
     ),

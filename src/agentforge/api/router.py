@@ -2,18 +2,24 @@ from fastapi import APIRouter
 
 from agentforge.api.v1 import (
     admin,
+    agent_definitions,
     agents,
     ai_assist,
     auth,
+    cli_auth,
+    cli_download,
     executions,
     file_browser,
     health,
     metrics,
     notes,
+    notifications,
     oauth,
     plugins,
+    project_agents,
     projects,
     repositories,
+    search,
     tasks,
     teams,
     terminal,
@@ -29,6 +35,7 @@ api_router.include_router(auth.router)
 api_router.include_router(oauth.router)
 api_router.include_router(health.router)
 api_router.include_router(projects.router)
+api_router.include_router(project_agents.router)
 api_router.include_router(repositories.router)
 api_router.include_router(file_browser.router)
 api_router.include_router(tasks.router)
@@ -46,3 +53,8 @@ api_router.include_router(terminal.router)
 api_router.include_router(ws.router)
 api_router.include_router(worker_ws.router)
 api_router.include_router(ai_assist.router)
+api_router.include_router(notifications.router)
+api_router.include_router(search.router)
+api_router.include_router(agent_definitions.router)
+api_router.include_router(cli_download.router)
+api_router.include_router(cli_auth.router)

@@ -5,7 +5,10 @@ async function request(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...options.headers }
   if (token) headers['Authorization'] = `Bearer ${token}`
   const res = await fetch(`${BASE}${path}`, { headers, ...options })
-  if (!res.ok) throw new Error(`API error: ${res.status}`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(body.detail || `API error: ${res.status}`)
+  }
   return res.json()
 }
 
@@ -16,12 +19,15 @@ const del = (path) => request(path, { method: 'DELETE' })
 export const api = {
   // Projects
   getProjects: () => request('/projects/'),
+  getProject: (id) => request(`/projects/${id}`),
   createProject: (data) => post('/projects/', data),
+  updateProject: (id, data) => put(`/projects/${id}`, data),
   deleteProject: (id) => del(`/projects/${id}`),
 
   // Repositories
   getRepos: (projectId) => request(`/repositories/by-project/${projectId}`),
   createRepo: (data) => post('/repositories/', data),
+  deleteRepo: (id) => del(`/repositories/${id}`),
   scanRepo: (id, inc = false) => post(`/repositories/${id}/scan?incremental=${inc}`),
 
   // Files
@@ -56,6 +62,33 @@ export const api = {
   getTeams: () => request('/teams/'),
   createTeam: (data) => post('/teams/', data),
   addTeamMember: (teamId, data) => post(`/teams/${teamId}/members`, data),
+  removeTeamMember: (teamId, userId) => del(`/teams/${teamId}/members/${userId}`),
+
+  // Project Teams (compartir)
+  getProjectTeams: (projectId) => request(`/projects/${projectId}/teams`),
+  shareProjectWithTeam: (projectId, teamId) => post(`/projects/${projectId}/teams`, { team_id: teamId }),
+  unshareProjectTeam: (projectId, teamId) => del(`/projects/${projectId}/teams/${teamId}`),
+
+  // Project Agents (equipo de agentes del proyecto)
+  getProjectAgents: (projectId) => request(`/projects/${projectId}/agents/`),
+  getAvailableAgents: (projectId) => request(`/projects/${projectId}/agents/available`),
+  addProjectAgent: (projectId, data) => post(`/projects/${projectId}/agents/`, data),
+  updateProjectAgent: (projectId, agentId, data) => put(`/projects/${projectId}/agents/${agentId}`, data),
+  removeProjectAgent: (projectId, agentId) => del(`/projects/${projectId}/agents/${agentId}`),
+
+  // Agent Definitions (custom agents)
+  getAgentDefs: () => request('/agent-definitions/'),
+  createAgentDef: (data) => post('/agent-definitions/', data),
+  createAgentFromYaml: (yaml) => post('/agent-definitions/from-yaml', { yaml_content: yaml }),
+  createAgentFromAi: (description) => post('/agent-definitions/from-ai', { description }),
+  createAgentFromDocument: (content) => post('/agent-definitions/from-document', { content }),
+  updateAgentDef: (id, data) => put(`/agent-definitions/${id}`, data),
+  deleteAgentDef: (id) => del(`/agent-definitions/${id}`),
+  toggleAgentGlobal: (id) => put(`/agent-definitions/${id}/toggle-global`),
+
+  // Project Agent AI
+  autoGenerateTeam: (projectId, taskDesc) => post(`/projects/${projectId}/agents/auto-generate`, { task_description: taskDesc }),
+  toggleProjectAgentGlobal: (projectId, agentId) => put(`/projects/${projectId}/agents/${agentId}/toggle-global`),
 
   // Admin
   getModels: () => request('/admin/models'),
@@ -74,6 +107,20 @@ export const api = {
 
   // Metrics
   getOverviewMetrics: () => request('/metrics/overview'),
+
+  // Notifications
+  getNotifications: (unreadOnly = false) => request(`/notifications/?unread_only=${unreadOnly}`),
+  getUnreadCount: () => request('/notifications/unread-count'),
+  markRead: (id) => put(`/notifications/${id}/read`),
+  markAllRead: () => put('/notifications/read-all'),
+
+  // Search
+  search: (q) => request(`/search?q=${encodeURIComponent(q)}`),
+
+  // CLI & Workers
+  getCliInfo: () => request('/cli/info'),
+  getWorkers: () => request('/workers'),
+  disconnectWorker: (id) => del(`/workers/${id}`),
 
   // Health
   health: () => request('/health'),

@@ -2,6 +2,9 @@
 name = "agentforge"
 version = "0.1.0"
 description = "Sistema multi-agente de desarrollo autónomo de software"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Y0rshB3" }]
 requires-python = ">=3.11"
 dependencies = [
     # Web

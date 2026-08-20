@@ -32,7 +32,7 @@ ENCRYPTION_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet
 docker compose up -d
 ```
 
-Esto levanta PostgreSQL, Redis y ChromaDB.
+Esto levanta PostgreSQL (con pgvector) y Redis.
 
 ### 3. Instalar dependencias y migrar
 

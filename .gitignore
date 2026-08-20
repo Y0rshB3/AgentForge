@@ -55,3 +55,6 @@ alembic/versions/__pycache__/
 
 # Claude
 .claude/
+
+# Documentos internos
+AgentForge_Especificaciones.pdf

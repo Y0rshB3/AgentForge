@@ -58,22 +58,22 @@ curl -H "x-api-key: $ANTHROPIC_API_KEY" \
 2. Verificar fallback model: `FALLBACK_MODEL` configurado
 3. Aumentar timeout en config del agente via API
 
-### ChromaDB scan falla
+### El scan RAG falla
 
 **Síntoma:** `POST /projects/{id}/scan` no indexa archivos.
 
 **Diagnóstico:**
 ```bash
-# Verificar ChromaDB
-curl http://localhost:8000/api/v1/heartbeat
+# Verificar PostgreSQL con pgvector
+docker compose exec postgres psql -U agentforge -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
 
-# Ver colecciones existentes
-curl http://localhost:8000/api/v1/collections
+# Ver embeddings indexados
+docker compose exec postgres psql -U agentforge -c "SELECT count(*) FROM code_embeddings;"
 ```
 
 **Soluciones:**
 1. Verificar que el repo está clonado en `WORKSPACE_DIR`
-2. Verificar `CHROMA_HOST` y `CHROMA_PORT`
+2. Verificar que la migración `011_add_pgvector_embeddings` está aplicada (`alembic current`)
 3. Para embeddings locales: verificar que `sentence-transformers` está instalado
 
 ### Audit bloquea todos los PRs

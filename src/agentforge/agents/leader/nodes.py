@@ -11,7 +11,7 @@ from agentforge.agents.qa.agent import QAAgent
 from agentforge.hooks.events import Event, event_bus
 from agentforge.llm.prompts.leader import LEADER_PLAN_PROMPT, LEADER_SYSTEM_PROMPT
 from agentforge.llm.router import llm_router
-from agentforge.rag.retriever import RetrievalEngine
+from agentforge.rag.hybrid_retriever import HybridRetriever
 from agentforge.rag.scanner import ProjectScanner
 
 logger = logging.getLogger(__name__)
@@ -35,23 +35,33 @@ async def load_context(state: LeaderState) -> dict:
 
     rag_context = "No hay contexto RAG disponible para este proyecto."
     project_structure = "Estructura no disponible."
+    workspace = state.get("workspace_path", "")
 
-    try:
-        retriever = RetrievalEngine(project_id)
-        rag_context = await retriever.get_context_string(task_desc, n_results=8)
-    except Exception as e:
-        logger.warning("RAG retrieval failed for project %s: %s", project_id, e)
+    if workspace:
+        try:
+            retriever = HybridRetriever(project_id, workspace)
+            rag_context = await retriever.get_context(
+                task_desc, n_results=10, include_structure=True, max_chars=8000,
+            )
+        except Exception as e:
+            logger.warning("Hybrid RAG retrieval failed for project %s: %s", project_id, e)
+            # Fallback: solo estructura básica
+            try:
+                scanner = ProjectScanner(project_id, workspace)
+                project_structure = scanner.get_project_structure()
+            except Exception as e2:
+                logger.warning("Structure fallback also failed: %s", e2)
+    else:
+        # Sin workspace, intentar solo embeddings
+        try:
+            from agentforge.rag.retriever import RetrievalEngine
+            retriever = RetrievalEngine(project_id)
+            rag_context = await retriever.get_context_string(task_desc, n_results=8)
+        except Exception as e:
+            logger.warning("RAG retrieval failed for project %s: %s", project_id, e)
 
-    try:
-        workspace = state.get("workspace_path", "")
-        if workspace:
-            scanner = ProjectScanner(project_id, workspace)
-            project_structure = scanner.get_project_structure()
-    except Exception as e:
-        logger.warning("Failed to get project structure: %s", e)
-
-    logger.info("Context loaded for task %s (rag=%d chars, structure=%d lines)",
-                state["task_id"], len(rag_context), project_structure.count("\n"))
+    logger.info("Context loaded for task %s (rag=%d chars)",
+                state["task_id"], len(rag_context))
 
     return {
         "rag_context": rag_context,

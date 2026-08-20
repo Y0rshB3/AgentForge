@@ -10,10 +10,6 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://localhost:6379/0"
 
-    # ChromaDB
-    chroma_host: str = "localhost"
-    chroma_port: int = 8000
-
     # LLM - Globales del sistema
     anthropic_api_key: str = ""
     openai_api_key: str = ""
@@ -23,9 +19,9 @@ class Settings(BaseSettings):
     # Telegram - Global del sistema
     telegram_bot_token: str = ""
 
-    # Embeddings: "local" (sentence-transformers, gratis) o "openai" (text-embedding-3-small)
-    embedding_provider: str = "local"
-    embedding_model: str = "all-MiniLM-L6-v2"
+    # Embeddings: "nomic" (nomic-embed-code, default), "local" (sentence-transformers), "openai"
+    embedding_provider: str = "nomic"
+    embedding_model: str = "nomic-ai/nomic-embed-code"
 
     # OAuth
     github_client_id: str = ""

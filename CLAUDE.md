@@ -6,8 +6,8 @@ Sistema multi-agente de desarrollo autónomo de software.
 
 - Python 3.11+, FastAPI, SQLAlchemy async, Alembic
 - LangGraph (orquestación), LiteLLM (abstracción LLM)
-- ChromaDB (RAG + memoria por agente), sentence-transformers / OpenAI embeddings
-- Redis Streams (cola de mensajes), PostgreSQL (persistencia)
+- pgvector (RAG híbrido + memoria por agente), nomic-embed-code / OpenAI embeddings
+- Redis Streams (cola de mensajes), PostgreSQL (persistencia + vectores)
 - Playwright (QA browser automation, visual regression)
 - React 18 + Vite + Tailwind (dashboard)
 - Docker Compose para infraestructura
@@ -23,9 +23,9 @@ src/agentforge/
 ├── git/              # GitHub, GitLab, Bitbucket adapters + factory
 ├── integrations/     # ClickUp, Jira, Linear, Asana
 ├── llm/              # LLM Router (LiteLLM), prompts por agente
-├── memory/           # Memoria persistente por agente (ChromaDB)
+├── memory/           # Memoria persistente por agente (pgvector)
 ├── observability/    # OpenTelemetry tracing, LangSmith
-├── rag/              # ChromaDB, scanner (incremental), embeddings, retriever
+├── rag/              # pgvector, hybrid retriever, grep search, structural map, scanner
 ├── telegram/         # Bot + handlers (/nueva, /estado, /proyectos, /escanear)
 ├── utils/            # Crypto (AES-256)
 └── worker/           # Redis Streams consumer con graceful shutdown
@@ -46,7 +46,7 @@ receive_task → load_context → clarify → plan → dispatch → monitor → 
 
 ```bash
 # === DESARROLLO ===
-docker compose up -d                    # Levantar infra (PostgreSQL, Redis, ChromaDB)
+docker compose up -d                    # Levantar infra (PostgreSQL+pgvector, Redis)
 alembic upgrade head                    # Migraciones
 uvicorn agentforge.main:app --port 8080 # API
 python -m agentforge.worker.task_worker # Worker
@@ -66,9 +66,10 @@ ruff check src/ tests/
 - Async everywhere: SQLAlchemy async, aioredis, httpx async
 - Modelos DB: UUID PKs, TimestampMixin, enums como SQLAlchemy Enum
 - API: FastAPI con Pydantic v2, `from_attributes=True`
-- Embeddings: `EMBEDDING_PROVIDER=local` (gratis) o `openai`
+- Embeddings: `EMBEDDING_PROVIDER=nomic` (código, default), `local` (genérico), `openai`
 - Credenciales por proyecto cifradas con Fernet (AES-256)
 - GitHub token es por proyecto, Anthropic/Telegram keys son globales
 - Auth: JWT con roles (admin, lead, viewer), multi-tenant por namespace
-- Memoria: cada agente tiene su propia colección ChromaDB por proyecto
+- RAG híbrido: grep exacto → pgvector semántico + full-text (RRF) → mapa estructural
+- Memoria: cada agente tiene su propia memoria en pgvector por proyecto
 - Observabilidad: OpenTelemetry spans por agente, LangSmith para LLM calls

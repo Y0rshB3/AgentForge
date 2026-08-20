@@ -1,4 +1,6 @@
 from agentforge.db.models.agent_definition import AgentCategory, AgentDefinition, DefinitionSource
+from agentforge.db.models.agent_memory_entry import AgentMemoryEntry
+from agentforge.db.models.code_embedding import CodeEmbedding
 from agentforge.db.models.credential import Credential
 from agentforge.db.models.execution import AgentType, Execution, ExecutionStatus
 from agentforge.db.models.global_model import GlobalModel
@@ -18,7 +20,7 @@ from agentforge.db.models.user import User, UserRole
 from agentforge.db.models.user_api_key import UserApiKey
 
 __all__ = [
-    "AgentCategory", "AgentDefinition", "DefinitionSource",
+    "AgentCategory", "AgentDefinition", "AgentMemoryEntry", "CodeEmbedding", "DefinitionSource",
     "ConnectionType", "Credential", "AgentType", "Execution", "ExecutionStatus",
     "GitPlatform", "GlobalModel", "Note", "Notification", "NotificationType",
     "AgentRole", "Project", "ProjectAgent", "ProjectTeam", "Repository",

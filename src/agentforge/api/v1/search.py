@@ -7,7 +7,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentforge.api.deps import get_db
-from agentforge.db.engine import async_session
 from agentforge.db.models.project import Project
 from agentforge.db.models.task import Task
 
@@ -58,57 +57,58 @@ async def search(q: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/search/rag")
 async def search_rag(q: str, project_id: UUID, n_results: int = 10):
-    """Busca en el índice RAG del proyecto y devuelve chunks relevantes."""
-    from agentforge.rag.client import chroma_manager
-    from agentforge.rag.embeddings import get_embeddings
+    """Busca en el índice RAG del proyecto con búsqueda híbrida (pgvector)."""
+    from agentforge.rag.embeddings import get_query_embedding
+    from agentforge.rag.pgvector_store import pgvector_store
 
-    collection_name = f"project_{str(project_id).replace('-', '_')}"
+    pid = str(project_id)
+    chunk_count = await pgvector_store.get_chunk_count(pid)
 
-    try:
-        col = chroma_manager.client.get_collection(collection_name)
-    except Exception:
-        # Try repo-level collection
+    if chunk_count == 0:
+        # Try repo-level
         try:
+            from agentforge.db.engine import async_session
             from agentforge.db.models.repository import Repository
+
             async with async_session() as db:
                 result = await db.execute(
                     select(Repository).where(Repository.project_id == project_id).limit(1)
                 )
                 repo = result.scalar_one_or_none()
                 if repo:
-                    col = chroma_manager.client.get_collection(f"project_{str(repo.id).replace('-', '_')}")
-                else:
-                    return {"files": [], "chunks": [], "file_count": 0, "context_text": ""}
+                    pid = str(repo.id)
+                    chunk_count = await pgvector_store.get_chunk_count(pid)
         except Exception:
-            return {"files": [], "chunks": [], "file_count": 0, "context_text": ""}
+            pass
 
-    if col.count() == 0:
+    if chunk_count == 0:
         return {"files": [], "chunks": [], "file_count": 0, "context_text": ""}
 
     try:
-        embeddings = await get_embeddings([q])
-        results = col.query(query_embeddings=embeddings, n_results=min(n_results, col.count()))
+        query_embedding = await get_query_embedding(q)
+        results = await pgvector_store.query_hybrid(
+            project_id=pid,
+            query_embedding=query_embedding,
+            query_text=q,
+            n_results=min(n_results, chunk_count),
+        )
 
         files = set()
         chunks = []
-        for doc, meta, dist in zip(
-            results["documents"][0],
-            results["metadatas"][0],
-            results["distances"][0],
-            strict=False,
-        ):
-            score = round(1 - dist, 3)
-            file_path = meta.get("file_path", "")
+        for r in results:
+            file_path = r.get("file_path", "")
             files.add(file_path)
+            score = r.get("rrf_score", 0)
             chunks.append({
                 "file_path": file_path,
-                "content": doc[:500],
-                "score": score,
-                "language": meta.get("language", ""),
+                "content": r["content"][:500],
+                "score": round(score * 100, 3),
+                "language": r.get("language", ""),
+                "category": r.get("category", ""),
+                "symbols": r.get("symbols", []),
             })
 
-        # Build context text for LLM
-        context_parts = ["Relevant files from the project (from RAG search):"]
+        context_parts = ["Relevant files from the project (from hybrid RAG search):"]
         seen_files = set()
         for c in chunks:
             if c["file_path"] not in seen_files:

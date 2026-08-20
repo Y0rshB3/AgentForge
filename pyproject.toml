@@ -15,8 +15,8 @@ dependencies = [
     "litellm>=1.50.0",
     "langchain-core>=0.3.0",
     "langgraph>=0.2.0",
-    # RAG
-    "chromadb-client>=1.0.0",
+    # RAG (pgvector + nomic-embed-code)
+    "pgvector>=0.3.0",
     "sentence-transformers>=3.0.0",
     # Embeddings OpenAI (opcional, se usa sentence-transformers por defecto)
     "openai>=1.60.0",

@@ -2,8 +2,9 @@ import logging
 import os
 from pathlib import Path
 
-from agentforge.rag.client import chroma_manager
-from agentforge.rag.embeddings import get_embeddings
+from agentforge.rag.embeddings import get_document_embeddings
+from agentforge.rag.pgvector_store import pgvector_store
+from agentforge.rag.structural_map import StructuralMap
 
 logger = logging.getLogger(__name__)
 
@@ -19,27 +20,31 @@ MAX_FILE_SIZE = 100_000
 
 
 class ProjectScanner:
-    """Escanea un repositorio clonado, genera chunks semánticos e indexa en ChromaDB."""
+    """Escanea un repositorio, genera chunks semánticos e indexa en PostgreSQL (pgvector)."""
 
     def __init__(self, project_id: str, repo_path: str):
         self.project_id = project_id
         self.repo_path = Path(repo_path)
-        self.collection = chroma_manager.get_collection(project_id)
+        self._structure = StructuralMap(repo_path)
 
     async def scan(self, since_timestamp: float | None = None) -> int:
-        """Escanea el repositorio e indexa en ChromaDB.
+        """Escanea el repositorio e indexa en pgvector.
 
         Args:
-            since_timestamp: si se provee, solo re-indexa archivos modificados después de este timestamp.
-                             Esto permite re-indexación incremental.
+            since_timestamp: si se provee, solo re-indexa archivos modificados después.
         """
-        chunks: list[str] = []
-        metadatas: list[dict] = []
-        ids: list[str] = []
+        # Generar mapa estructural para categorizar archivos
+        categories = self._structure.generate()
+        file_categories = {}
+        for cat_name, cat in categories.items():
+            for f in cat.files:
+                file_categories[f.path] = cat_name
+
+        chunks: list[dict] = []
+        texts: list[str] = []
         files_scanned = 0
 
         for file_path in self._walk_files():
-            # Re-indexación incremental: solo archivos modificados
             if since_timestamp is not None:
                 try:
                     mtime = file_path.stat().st_mtime
@@ -49,19 +54,25 @@ class ProjectScanner:
                     continue
 
             files_scanned += 1
+            relative = str(file_path.relative_to(self.repo_path))
+            language = file_path.suffix.lstrip(".")
+            category = file_categories.get(relative, "other")
+            symbols = self._extract_symbols(file_path)
+
             file_chunks = self._chunk_file(file_path)
-            for i, chunk in enumerate(file_chunks):
-                relative = str(file_path.relative_to(self.repo_path))
-                chunk_id = f"{relative}::chunk_{i}"
-                chunks.append(chunk)
-                metadatas.append({
+            for i, chunk_text in enumerate(file_chunks):
+                chunks.append({
                     "file_path": relative,
                     "chunk_index": i,
-                    "language": file_path.suffix.lstrip("."),
+                    "content": chunk_text,
+                    "language": language,
+                    "category": category,
+                    "symbols": symbols,
                 })
-                ids.append(chunk_id)
+                texts.append(chunk_text)
 
         if not chunks:
+            mode = "incremental" if since_timestamp else "full"
             if since_timestamp:
                 logger.info("No modified files since last scan for %s", self.project_id)
             else:
@@ -69,29 +80,32 @@ class ProjectScanner:
             return 0
 
         mode = "incremental" if since_timestamp else "full"
-        logger.info("Generating embeddings for %d chunks (%s scan, %d files) from %s",
-                     len(chunks), mode, files_scanned, self.repo_path)
-        embeddings = await get_embeddings(chunks)
+        logger.info(
+            "Generating embeddings for %d chunks (%s scan, %d files) from %s",
+            len(chunks), mode, files_scanned, self.repo_path,
+        )
 
+        # Generar embeddings con nomic-embed-code (document prefix)
+        embeddings = await get_document_embeddings(texts)
+
+        # Upsert en PostgreSQL via pgvector
         batch_size = 100
+        total_stored = 0
         for start in range(0, len(chunks), batch_size):
             end = start + batch_size
-            self.collection.upsert(
-                ids=ids[start:end],
-                documents=chunks[start:end],
+            stored = await pgvector_store.upsert_chunks(
+                project_id=self.project_id,
+                chunks=chunks[start:end],
                 embeddings=embeddings[start:end],
-                metadatas=metadatas[start:end],
             )
+            total_stored += stored
 
-        logger.info("Indexed %d chunks for project %s (%s)", len(chunks), self.project_id, mode)
-        return len(chunks)
+        logger.info("Indexed %d chunks for project %s (%s)", total_stored, self.project_id, mode)
+        return total_stored
 
     def get_project_structure(self) -> str:
-        lines = []
-        for file_path in sorted(self._walk_files()):
-            relative = file_path.relative_to(self.repo_path)
-            lines.append(str(relative))
-        return "\n".join(lines[:200])
+        """Retorna el mapa estructural categorizado del proyecto."""
+        return self._structure.generate_summary()
 
     def _walk_files(self):
         for root, dirs, files in os.walk(self.repo_path):
@@ -131,3 +145,7 @@ class ProjectScanner:
             chunks.append("\n".join(current))
 
         return chunks
+
+    def _extract_symbols(self, path: Path) -> list[str]:
+        """Extrae nombres de funciones y clases principales."""
+        return self._structure._extract_symbols(path)

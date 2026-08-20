@@ -133,58 +133,51 @@ Be concise. Use bullet points. Reference specific files from the project when re
 
 
 async def _search_rag(project_id: str, query: str) -> tuple[str, list[str]]:
-    """Busca contexto RAG para el proyecto."""
-    from agentforge.rag.client import chroma_manager
-    from agentforge.rag.embeddings import get_embeddings
+    """Busca contexto RAG para el proyecto usando búsqueda híbrida pgvector."""
+    from agentforge.rag.embeddings import get_query_embedding
+    from agentforge.rag.pgvector_store import pgvector_store
 
-    # Try project collection, then repo collection
-    collection = None
-    for prefix in [f"project_{project_id.replace('-', '_')}"]:
-        try:
-            collection = chroma_manager.client.get_collection(prefix)
-            if collection.count() > 0:
-                break
-        except Exception:
-            continue
+    pid = project_id
+    chunk_count = await pgvector_store.get_chunk_count(pid)
 
-    if not collection:
+    if chunk_count == 0:
         # Try repo-level
-        from agentforge.db.engine import async_session
-        from agentforge.db.models.repository import Repository
+        try:
+            from agentforge.db.engine import async_session
+            from agentforge.db.models.repository import Repository
 
-        async with async_session() as db:
-            result = await db.execute(
-                select(Repository).where(
-                    Repository.project_id == project_id
-                ).limit(1)
-            )
-            repo = result.scalar_one_or_none()
-            if repo:
-                try:
-                    cname = f"project_{str(repo.id).replace('-', '_')}"
-                    collection = chroma_manager.client.get_collection(cname)
-                except Exception:
-                    return "", []
+            async with async_session() as db:
+                result = await db.execute(
+                    select(Repository).where(
+                        Repository.project_id == project_id
+                    ).limit(1)
+                )
+                repo = result.scalar_one_or_none()
+                if repo:
+                    pid = str(repo.id)
+                    chunk_count = await pgvector_store.get_chunk_count(pid)
+        except Exception:
+            return "", []
 
-    if not collection or collection.count() == 0:
+    if chunk_count == 0:
         return "", []
 
-    embeddings = await get_embeddings([query[:200]])
-    results = collection.query(
-        query_embeddings=embeddings,
-        n_results=min(6, collection.count()),
+    query_embedding = await get_query_embedding(query[:200])
+    results = await pgvector_store.query_hybrid(
+        project_id=pid,
+        query_embedding=query_embedding,
+        query_text=query[:200],
+        n_results=min(6, chunk_count),
     )
 
     files = set()
     context_parts = []
-    for doc, meta in zip(
-        results["documents"][0],
-        results["metadatas"][0],
-        strict=False,
-    ):
-        fp = meta.get("file_path", "")
+    seen_files = set()
+    for r in results:
+        fp = r.get("file_path", "")
         files.add(fp)
-        if fp not in [c.split(" ---")[0].replace("--- ", "") for c in context_parts]:
-            context_parts.append(f"--- {fp} ---\n{doc[:300]}")
+        if fp not in seen_files:
+            seen_files.add(fp)
+            context_parts.append(f"--- {fp} ---\n{r['content'][:300]}")
 
     return "\n".join(context_parts), sorted(files)

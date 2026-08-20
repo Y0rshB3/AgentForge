@@ -104,15 +104,21 @@ async def check_connections() -> list[CheckResult]:
     except Exception as e:
         results.append(CheckResult("connection", "Redis", False, f"Connection failed: {e}"))
 
-    # ChromaDB
+    # pgvector
     try:
-        import chromadb
+        from sqlalchemy import text
 
-        client = chromadb.HttpClient(host=settings.chroma_host, port=settings.chroma_port)
-        client.heartbeat()
-        results.append(CheckResult("connection", "ChromaDB", True, "Connected"))
+        from agentforge.db.engine import async_session
+
+        async with async_session() as db:
+            result = await db.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
+            row = result.scalar_one_or_none()
+            if row:
+                results.append(CheckResult("connection", "pgvector", True, f"Extension loaded (v{row})"))
+            else:
+                results.append(CheckResult("connection", "pgvector", False, "Extension not installed"))
     except Exception as e:
-        results.append(CheckResult("connection", "ChromaDB", False, f"Connection failed: {e}"))
+        results.append(CheckResult("connection", "pgvector", False, f"Check failed: {e}"))
 
     return results
 

@@ -6,21 +6,19 @@ Cada agente tiene su propia memoria aislada donde acumula:
 - Errores previos y cómo se resolvieron
 - Convenciones descubiertas
 
-La memoria se almacena en ChromaDB con colecciones separadas por agente+proyecto,
-y en la base de datos como registros estructurados para consulta rápida.
+La memoria se almacena en PostgreSQL con pgvector para búsqueda semántica,
+con colecciones lógicas separadas por agent_type + project_id.
 
 Ámbitos (siguiendo el patrón de Claude Code):
 - Project: memoria específica del proyecto (compartida entre ejecuciones)
 - Agent: memoria específica del tipo de agente (backend, frontend, etc.)
 """
 
-import datetime
 import json
 import logging
-import uuid
 
-from agentforge.rag.client import chroma_manager
-from agentforge.rag.embeddings import get_embeddings
+from agentforge.rag.embeddings import get_document_embeddings, get_query_embedding
+from agentforge.rag.pgvector_store import pgvector_store
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +29,6 @@ class AgentMemory:
     def __init__(self, agent_type: str, project_id: str):
         self.agent_type = agent_type
         self.project_id = project_id
-        self._collection_name = f"memory_{agent_type}_{project_id.replace('-', '_')}"
-
-    def _get_collection(self):
-        return chroma_manager.client.get_or_create_collection(
-            name=self._collection_name,
-            metadata={"hnsw:space": "cosine"},
-        )
 
     async def store(self, entry_type: str, content: str, metadata: dict | None = None) -> str:
         """Almacena un recuerdo en la memoria del agente.
@@ -47,7 +38,8 @@ class AgentMemory:
             content: Contenido textual del recuerdo
             metadata: Metadata adicional (archivo, contexto, etc.)
         """
-        entry_id = str(uuid.uuid4())
+        import datetime
+
         meta = {
             "entry_type": entry_type,
             "agent_type": self.agent_type,
@@ -56,50 +48,34 @@ class AgentMemory:
             **(metadata or {}),
         }
 
-        embeddings = await get_embeddings([content])
+        embeddings = await get_document_embeddings([content])
 
-        collection = self._get_collection()
-        collection.upsert(
-            ids=[entry_id],
-            documents=[content],
-            embeddings=embeddings,
-            metadatas=[meta],
+        entry_id = await pgvector_store.store_memory(
+            agent_type=self.agent_type,
+            project_id=self.project_id,
+            entry_type=entry_type,
+            content=content,
+            embedding=embeddings[0],
+            metadata=meta,
         )
 
-        logger.info("Stored memory [%s/%s]: %s (type=%s)",
-                     self.agent_type, self.project_id[:8], content[:80], entry_type)
+        logger.info(
+            "Stored memory [%s/%s]: %s (type=%s)",
+            self.agent_type, self.project_id[:8], content[:80], entry_type,
+        )
         return entry_id
 
     async def recall(self, query: str, n_results: int = 5, entry_type: str | None = None) -> list[dict]:
-        """Recupera recuerdos relevantes para una consulta.
+        """Recupera recuerdos relevantes para una consulta."""
+        query_embedding = await get_query_embedding(query)
 
-        Args:
-            query: Texto de búsqueda
-            n_results: Número máximo de resultados
-            entry_type: Filtrar por tipo (decision, pattern, error, convention)
-        """
-        embeddings = await get_embeddings([query])
-
-        where_filter = None
-        if entry_type:
-            where_filter = {"entry_type": entry_type}
-
-        collection = self._get_collection()
-        results = collection.query(
-            query_embeddings=embeddings,
+        memories = await pgvector_store.recall_memory(
+            agent_type=self.agent_type,
+            project_id=self.project_id,
+            query_embedding=query_embedding,
             n_results=n_results,
-            where=where_filter,
-            include=["documents", "metadatas", "distances"],
+            entry_type=entry_type,
         )
-
-        memories = []
-        if results["documents"] and results["documents"][0]:
-            for i, doc in enumerate(results["documents"][0]):
-                memories.append({
-                    "content": doc,
-                    "metadata": results["metadatas"][0][i],
-                    "relevance": 1 - results["distances"][0][i],  # cosine similarity
-                })
 
         return memories
 
@@ -111,8 +87,8 @@ class AgentMemory:
 
         parts = ["--- Memoria del agente ---"]
         for m in memories:
-            entry_type = m["metadata"].get("entry_type", "unknown")
-            timestamp = m["metadata"].get("timestamp", "")[:10]
+            entry_type = m.get("entry_type", "unknown")
+            timestamp = m.get("created_at", "")[:10]
             parts.append(f"[{entry_type}] ({timestamp}) {m['content']}")
 
         return "\n".join(parts)

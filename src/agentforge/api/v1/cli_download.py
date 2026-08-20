@@ -14,7 +14,6 @@ router = APIRouter(prefix="/cli", tags=["cli"])
 _candidates = [
     Path(__file__).resolve().parent.parent.parent.parent.parent / "cli" / "agentforge_cli.py",
     Path.cwd() / "cli" / "agentforge_cli.py",
-    Path("/Volumes/ExternalDisk/Projects/personal/AgentForge/cli/agentforge_cli.py"),
 ]
 CLI_PATH = next((p for p in _candidates if p.exists()), _candidates[1])
 

@@ -16,5 +16,14 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text("SELECT 1"))
+    import asyncio
+
+    for attempt in range(5):
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("SELECT 1"))
+            return
+        except Exception:
+            if attempt == 4:
+                raise
+            await asyncio.sleep(2)

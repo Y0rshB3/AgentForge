@@ -1,7 +1,6 @@
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from agentforge.rag.scanner import INDEXABLE_EXTENSIONS, SKIP_DIRS, ProjectScanner
 
@@ -21,10 +20,7 @@ def test_skip_dirs():
     assert "src" not in SKIP_DIRS
 
 
-@patch("agentforge.rag.scanner.chroma_manager")
-def test_chunk_file(mock_chroma):
-    mock_chroma.get_collection.return_value = MagicMock()
-
+def test_chunk_file():
     with tempfile.TemporaryDirectory() as tmpdir:
         test_file = os.path.join(tmpdir, "test.py")
         content = "\n".join([f"line {i}" for i in range(200)])
@@ -39,10 +35,7 @@ def test_chunk_file(mock_chroma):
         assert "line 199" in combined
 
 
-@patch("agentforge.rag.scanner.chroma_manager")
-def test_walk_files(mock_chroma):
-    mock_chroma.get_collection.return_value = MagicMock()
-
+def test_walk_files():
     with tempfile.TemporaryDirectory() as tmpdir:
         os.makedirs(os.path.join(tmpdir, "src"))
         os.makedirs(os.path.join(tmpdir, ".git"))
@@ -67,19 +60,28 @@ def test_walk_files(mock_chroma):
         assert "image.png" not in file_names
 
 
-@patch("agentforge.rag.scanner.chroma_manager")
-def test_get_project_structure(mock_chroma):
-    mock_chroma.get_collection.return_value = MagicMock()
-
+def test_get_project_structure():
     with tempfile.TemporaryDirectory() as tmpdir:
         os.makedirs(os.path.join(tmpdir, "src"))
         with open(os.path.join(tmpdir, "src", "main.py"), "w") as f:
-            f.write("print('hello')")
+            f.write("def main():\n    print('hello')\n")
         with open(os.path.join(tmpdir, "README.md"), "w") as f:
             f.write("# Test")
 
         scanner = ProjectScanner("test-project", tmpdir)
         structure = scanner.get_project_structure()
 
-        assert "src/main.py" in structure
+        assert "main.py" in structure
         assert "README.md" in structure
+
+
+def test_extract_symbols():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        test_file = os.path.join(tmpdir, "models.py")
+        with open(test_file, "w") as f:
+            f.write("class UserModel:\n    pass\n\ndef get_user():\n    pass\n")
+
+        scanner = ProjectScanner("test-project", tmpdir)
+        symbols = scanner._extract_symbols(Path(test_file))
+        assert "UserModel" in symbols
+        assert "get_user" in symbols

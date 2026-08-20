@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     restart: always
     environment:
       POSTGRES_DB: agentforge
@@ -26,14 +26,6 @@ services:
       timeout: 5s
       retries: 5
 
-  chromadb:
-    image: chromadb/chroma:0.6.3
-    restart: always
-    volumes:
-      - chromadata:/chroma/chroma
-    environment:
-      ANONYMIZED_TELEMETRY: "false"
-
   api:
     build:
       context: .
@@ -45,16 +37,12 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://agentforge:${POSTGRES_PASSWORD}@postgres:5432/agentforge
       REDIS_URL: redis://redis:6379/0
-      CHROMA_HOST: chromadb
-      CHROMA_PORT: 8000
       WORKSPACE_DIR: /app/workspaces
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      chromadb:
-        condition: service_started
     volumes:
       - workspaces:/app/workspaces
 
@@ -69,8 +57,6 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://agentforge:${POSTGRES_PASSWORD}@postgres:5432/agentforge
       REDIS_URL: redis://redis:6379/0
-      CHROMA_HOST: chromadb
-      CHROMA_PORT: 8000
       WORKSPACE_DIR: /app/workspaces
     depends_on:
       postgres:
@@ -105,5 +91,4 @@ services:
 volumes:
   pgdata:
   redisdata:
-  chromadata:
   workspaces:
